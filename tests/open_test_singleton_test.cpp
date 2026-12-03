@@ -19,9 +19,10 @@ class MockConnection : public IConnection {
   int send_call_count = 0;
   std::string mock_response = "DEFAULT_MOCK_RESPONSE";
 
-  void sx(const std::string& msg) override {
+  bool sx(const std::string& msg) override {
     last_sent_message = msg;
     send_call_count++;
+    return true;
   }
 
   std::optional<std::string> rx() override { return mock_response; }
@@ -41,10 +42,9 @@ class OpenTestSingletonTest : public ::testing::Test {
     std::ofstream("Tests/OpenTests.json").close();
 
     // Inject the MockConnection factory so tests run entirely offline
-    AA::OpenTestSingleton::SetConnectionFactory(
-        [](const std::string& host, int port) {
-          return std::make_unique<MockConnection>();
-        });
+    AA::OpenTestSingleton::SetConnectionFactory([](const std::string&, int) {
+      return std::make_unique<MockConnection>();
+    });
   }
 
   void TearDown() override {

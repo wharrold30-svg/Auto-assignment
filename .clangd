@@ -1,2 +1,6 @@
 CompileFlags:
   Add: [-std=c++23, -Iinclude, -Ilibs, -Iexternal/include, -I/usr/include/mysql, -Itests/fakes]
+
+Diagnostics:
+    Suppress: builtin_definition
+

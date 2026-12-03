@@ -11,7 +11,10 @@ class RealConnection : public IConnection {
  public:
   RealConnection(const std::string& host, int port) : m_conn(host, port) {}
 
-  void sx(const std::string& msg) override { m_conn.sx(msg); }
+  bool isConnected() const { return m_conn.isOpen(); }
+  void closeSocket() { m_conn.closeSocket(); }
+
+  bool sx(const std::string& msg) override { return m_conn.sx(msg); }
 
   std::optional<std::string> rx() override {
     return m_conn.rx();  // Assuming your Connection class has a corresponding

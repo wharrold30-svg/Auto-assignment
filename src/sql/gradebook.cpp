@@ -9,20 +9,36 @@
 
 namespace {
 
-AA::School schoolFromSSQLS(const SSQLS::schools& row) {
-  AA::School school;
-  school.fromSSQLS(row);
-  return school;
+AA::Gradebook loadGradebookByName(mysqlpp::Connection& conn,
+                                  const std::string& gradebookName) {
+  AA::Gradebook gb;
+  if (gradebookName.empty()) {
+    return gb;
+  }
+
+  mysqlpp::Query query = conn.query();
+  query << "SELECT * FROM gradebooks WHERE name = " << mysqlpp::quote
+        << gradebookName << " LIMIT 1";
+
+  std::vector<SSQLS::gradebooks> rows;
+  query.storein(rows);
+  if (!rows.empty()) {
+    gb = AA::Gradebook::fromSSQLS(rows.front());
+  } else {
+    gb.setName(gradebookName);
+  }
+  return gb;
+}
+
+AA::School schoolFromSSQLS(mysqlpp::Connection& conn,
+                           const SSQLS::schools& row) {
+  const std::string gbName(row.gradebook.c_str());
+  AA::Gradebook gb = loadGradebookByName(conn, gbName);
+  return AA::School::fromSSQLS(row, gb);
 }
 
 AA::Gradebook gradebookFromSchool(const AA::School& school) {
-  const auto ssqlsRow = school.toSSQLS();
-  // Replace with your AA::Gradebook constructor or parser if it parses
-  // serialized data (e.g., JSON/CSV) rather than taking the raw string
-  // directly.
-  AA::Gradebook g;
-  g.setName(std::string(ssqlsRow.gradebook.c_str()));
-  return g;
+  return school.getGradebook();
 }
 
 }  // namespace
@@ -46,10 +62,8 @@ bool AA::Data::gradebook::loadAllGradeBooks(
 
     out_gradeBooks.reserve(rows.size());
     for (const auto& row : rows) {
-      AA::School s = schoolFromSSQLS(row);
-      const auto ssqlsRow = s.toSSQLS();
-      out_gradeBooks.emplace_back(std::string(ssqlsRow.name.c_str()),
-                                  gradebookFromSchool(s));
+      AA::School s = schoolFromSSQLS(m_conn, row);
+      out_gradeBooks.emplace_back(s.getName(), gradebookFromSchool(s));
     }
 
     return true;
@@ -79,7 +93,7 @@ bool AA::Data::gradebook::loadGradeBookForSchool(
       return false;
     }
 
-    AA::School s = schoolFromSSQLS(rows.front());
+    AA::School s = schoolFromSSQLS(m_conn, rows.front());
     out_gradeBook = gradebookFromSchool(s);
     return true;
   } catch (const mysqlpp::Exception& e) {
@@ -92,8 +106,6 @@ bool AA::Data::gradebook::loadGradeBookForSchool(
 namespace {
 
 std::string serializeGradeBook(const AA::Gradebook& gradeBook) {
-  // Replace with your AA::Gradebook serialization method (e.g., toJsonString(),
-  // toString(), or stream/JSON serialization) matching gradebookFromSchool.
   return gradeBook.getName();
 }
 
@@ -109,6 +121,23 @@ bool AA::Data::gradebook::updateGradeBookForSchool(
 
   try {
     const std::string serializedGradeBook = serializeGradeBook(gradeBook);
+
+    if (!serializedGradeBook.empty()) {
+      mysqlpp::Query gbQuery = m_conn.query();
+      gbQuery << "INSERT INTO gradebooks (name, url, post_temp_script) VALUES ("
+              << mysqlpp::quote << gradeBook.getName() << ", " << mysqlpp::quote
+              << gradeBook.getURL() << ", " << mysqlpp::quote
+              << gradeBook.getPostTemp() << ") "
+              << "ON DUPLICATE KEY UPDATE "
+              << "url = VALUES(url), "
+              << "post_temp_script = VALUES(post_temp_script)";
+
+      if (!gbQuery.execute()) {
+        AA::SaveErrorLog(std::string("Failed upserting grade book: ") +
+                         gbQuery.error());
+        return false;
+      }
+    }
 
     mysqlpp::Query query = m_conn.query();
     query << "UPDATE schools SET gradebook = " << mysqlpp::quote

@@ -6,7 +6,7 @@
 class IConnection {
  public:
   virtual ~IConnection() = default;
-  virtual void sx(const std::string& msg) = 0;
+  virtual bool sx(const std::string& msg) = 0;
   virtual std::optional<std::string> rx() = 0;  // Added receive function
 };
 #endif

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Date.h"
+#include "Gradebook.h"
 #include "School.h"
 #include "Teacher.h"
 #include "Test.h"
@@ -43,8 +44,10 @@ TEST_F(TimerManagerTest, BasicExpirationTest) {
   TimerManager manager([]() { return std::chrono::system_clock::now(); },
                        mock_signal);
 
-  AA::School school("Oakridge High", "123 Education Lane", "MainGradebook2026");
+  AA::Gradebook gb;
+  gb.setName("MainGradebook2026");
 
+  AA::School school("Oakridge High", "123 Education Lane", gb);
   AA::Teacher teacher("Smith", "John", "T1", "john.smith@school.com", school);
   AA::Test test("Math Midterm", teacher, "id", 100);
 
@@ -103,7 +106,10 @@ TEST_F(TimerManagerTest, DynamicResetShorterTimerTest) {
     return d;
   };
 
-  AA::School school("Oakridge High", "District 4", "MainGradebook2026");
+  AA::Gradebook gb;
+  gb.setName("MainGradebook2026");
+
+  AA::School school("Oakridge High", "District 4", gb);
   AA::Teacher teacher("Smith", "John", "T1", "john.smith@school.com", school);
 
   // 1. Schedule long test (e.g., 3 seconds out)
@@ -162,7 +168,10 @@ TEST_F(TimerManagerTest, MockClockControlTest) {
 
   TimerManager manager([&mock_now]() { return mock_now; }, mock_signal);
 
-  AA::School school("Oakridge High", "District 4", "MainGradebook2026");
+  AA::Gradebook gb;
+  gb.setName("MainGradebook2026");
+
+  AA::School school("Oakridge High", "District 4", gb);
   AA::Teacher teacher("Smith", "John", "T1", "john.smith@school.com", school);
   AA::Test future_test("Project Due", teacher, "id3", 100);
 

@@ -1,5 +1,6 @@
 #include "sql/school.h"
 
+#include "Gradebook.h"
 #include "Log.h"
 #include "School.h"
 
@@ -156,9 +157,11 @@ bool AA::Data::school::loadTeachersForSchool(
     query << "SELECT th.teacher_id, th.l_name, th.f_name, th.email_addr, "
              "th.salt, th.password, th.school_name, "
              "s.name AS school_name_col, s.address AS school_address, "
-             "s.gradebook AS school_gradebook "
+             "s.gradebook AS school_gradebook, "
+             "g.url AS gb_url, g.post_temp_script AS gb_post_temp "
           << "FROM teachers th "
           << "JOIN schools s ON th.school_name = s.name "
+          << "LEFT JOIN gradebooks g ON s.gradebook = g.name "
           << "WHERE th.school_name = " << mysqlpp::quote << schoolName
           << " ORDER BY th.l_name ASC, th.f_name ASC";
 
@@ -169,9 +172,19 @@ bool AA::Data::school::loadTeachersForSchool(
 
     out_teachers.reserve(res.num_rows());
     for (size_t i = 0; i < res.num_rows(); ++i) {
+      AA::Gradebook gb;
+      if (!res[i]["school_gradebook"].is_null()) {
+        gb.setName(res[i]["school_gradebook"].c_str());
+      }
+      if (!res[i]["gb_url"].is_null()) {
+        gb.setURL(res[i]["gb_url"].c_str());
+      }
+      if (!res[i]["gb_post_temp"].is_null()) {
+        gb.setPostTemp(res[i]["gb_post_temp"].c_str());
+      }
+
       AA::School school(res[i]["school_name_col"].c_str(),
-                        res[i]["school_address"].c_str(),
-                        res[i]["school_gradebook"].c_str());
+                        res[i]["school_address"].c_str(), gb);
       out_teachers.push_back(AA::Teacher::fromSSQLS(res[i], school));
     }
 
@@ -212,6 +225,46 @@ bool AA::Data::school::loadStudentsForSchool(
     return true;
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("loadStudentsForSchool failed: ") + e.what());
+    return false;
+  }
+}
+
+bool AA::Data::school::read(const std::string& idColumn,
+                            const std::string& idValue,
+                            AA::School& out_model) const {
+  if (!m_conn.connected() || idColumn.empty() || idValue.empty()) {
+    return false;
+  }
+
+  try {
+    mysqlpp::Query query = m_conn.query();
+    query << "SELECT s.*, "
+          << "g.url AS gb_url, g.post_temp_script AS gb_post_temp "
+          << "FROM schools s "
+          << "LEFT JOIN gradebooks g ON s.gradebook = g.name "
+          << "WHERE s." << idColumn << " = " << mysqlpp::quote << idValue
+          << " LIMIT 1";
+
+    mysqlpp::StoreQueryResult res = query.store();
+    if (!res || res.num_rows() == 0) {
+      return false;
+    }
+
+    AA::Gradebook gb;
+    if (!res[0]["gradebook"].is_null()) {
+      gb.setName(res[0]["gradebook"].c_str());
+    }
+    if (!res[0]["gb_url"].is_null()) {
+      gb.setURL(res[0]["gb_url"].c_str());
+    }
+    if (!res[0]["gb_post_temp"].is_null()) {
+      gb.setPostTemp(res[0]["gb_post_temp"].c_str());
+    }
+
+    out_model = AA::School::fromSSQLS(res[0], gb);
+    return true;
+  } catch (const mysqlpp::Exception& e) {
+    AA::SaveErrorLog(std::string("AA::Data::school::read failed: ") + e.what());
     return false;
   }
 }

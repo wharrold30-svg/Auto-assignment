@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "Gradebook.h"
 #include "Log.h"
 #include "OpenTest.h"
 #include "Teacher.h"
@@ -20,27 +21,38 @@ bool AA::Data::teacher::loadTestsForTeacher(const std::string& teacherId,
 
   out_tests.clear();
   try {
-    // 1. Join tests, teachers, and schools tables to fetch all fields for the
-    // entire collection
+    // 1. Join tests, teachers, schools, and gradebooks tables to fetch all
+    // fields for the entire collection
     mysqlpp::Query query = m_conn.query();
-    query << "SELECT t.*, "
-          << "th.l_name, th.f_name, th.email_addr, "
-          << "s.name AS school_name, s.address AS school_address, s.gradebook "
-             "AS school_gradebook "
-          << "FROM tests t "
-          << "JOIN teachers th ON t.teacher_id = th.teacher_id "
-          << "JOIN schools s ON th.school_name = s.name "
-          << "WHERE t.teacher_id = " << mysqlpp::quote << teacherId
-          << " ORDER BY t.due_date DESC";
+    query
+        << "SELECT t.*, "
+        << "th.l_name, th.f_name, th.email_addr, "
+        << "s.name AS school_name, s.address AS school_address, "
+        << "s.gradebook AS school_gradebook, "
+        << "g.url AS gradebook_url, g.post_temp_script AS gradebook_post_temp "
+        << "FROM tests t "
+        << "JOIN teachers th ON t.teacher_id = th.teacher_id "
+        << "JOIN schools s ON th.school_name = s.name "
+        << "LEFT JOIN gradebooks g ON s.gradebook = g.name "
+        << "WHERE t.teacher_id = " << mysqlpp::quote << teacherId
+        << " ORDER BY t.due_date DESC";
 
     mysqlpp::StoreQueryResult res = query.store();
     if (!res) return false;
 
     for (size_t i = 0; i < res.num_rows(); ++i) {
-      // 2. Reconstruct School object
+      // 2. Reconstruct Gradebook and School objects
+      AA::Gradebook gradebook;
+      gradebook.setName(res[i]["school_gradebook"].c_str());
+      if (!res[i]["gradebook_url"].is_null()) {
+        gradebook.setURL(res[i]["gradebook_url"].c_str());
+      }
+      if (!res[i]["gradebook_post_temp"].is_null()) {
+        gradebook.setPostTemp(res[i]["gradebook_post_temp"].c_str());
+      }
+
       AA::School school(res[i]["school_name"].c_str(),
-                        res[i]["school_address"].c_str(),
-                        res[i]["school_gradebook"].c_str());
+                        res[i]["school_address"].c_str(), gradebook);
 
       // 3. Reconstruct Teacher object
       AA::Teacher teacher(res[i]["teacher_id"].c_str(),
@@ -376,28 +388,38 @@ bool AA::Data::teacher::loadTeacherByEmail(const std::string& email,
 
   try {
     mysqlpp::Query query = m_conn.query();
-    query << "SELECT th.teacher_id, th.l_name, th.f_name, th.email_addr, "
-             "th.salt, th.password, th.school_name, "
-             "s.name AS school_name_col, s.address AS school_address, "
-             "s.gradebook AS school_gradebook "
-          << "FROM teachers th "
-          << "JOIN schools s ON th.school_name = s.name "
-          << "WHERE th.email_addr = " << mysqlpp::quote << email << " LIMIT 1";
+    query
+        << "SELECT th.teacher_id, th.l_name, th.f_name, th.email_addr, "
+           "th.salt, th.password, th.school_name, "
+           "s.name AS school_name_col, s.address AS school_address, "
+           "s.gradebook AS school_gradebook, "
+           "g.url AS gradebook_url, g.post_temp_script AS gradebook_post_temp "
+        << "FROM teachers th "
+        << "JOIN schools s ON th.school_name = s.name "
+        << "LEFT JOIN gradebooks g ON s.gradebook = g.name "
+        << "WHERE th.email_addr = " << mysqlpp::quote << email << " LIMIT 1";
 
     mysqlpp::StoreQueryResult res = query.store();
     if (!res || res.num_rows() == 0) {
       return false;
     }
 
-    // Use whichever overload/signature AA::Teacher::fromSSQLS defines:
-    // e.g., AA::Teacher::fromSSQLS(res[0]) or AA::Teacher::fromSSQLS(row,
-    // school)
+    AA::Gradebook gradebook;
+    gradebook.setName(res[0]["school_gradebook"].c_str());
+    if (!res[0]["gradebook_url"].is_null()) {
+      gradebook.setURL(res[0]["gradebook_url"].c_str());
+    }
+    if (!res[0]["gradebook_post_temp"].is_null()) {
+      gradebook.setPostTemp(res[0]["gradebook_post_temp"].c_str());
+    }
+
     AA::School school(res[0]["school_name_col"].c_str(),
-                      res[0]["school_address"].c_str(),
-                      res[0]["school_gradebook"].c_str());
-    out_teacher.fromSSQLS(res[0]);
+                      res[0]["school_address"].c_str(), gradebook);
+
+    out_teacher = AA::Teacher::fromSSQLS(res[0]);
     out_teacher.setSchool(school);
     return true;
+
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("loadTeacherByEmail failed: ") + e.what());
     return false;

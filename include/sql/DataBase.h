@@ -37,12 +37,14 @@ class DataBase {
   }
 
   // 2. UPDATE using MySQL++'s two-arg query.update(orig, updated)
+  // 2. UPDATE using MySQL++'s two-arg query.update(orig, updated)
   bool update(const Derived& model, const std::string& idColumn,
               IdType idValue) const {
     if (!m_conn.connected()) return false;
     try {
       Derived existing;
-      if (!read(idColumn, idValue, existing)) {
+      if (!bridge().read(idColumn, idValue,
+                         existing)) {  // <-- Use bridge().read
         return false;
       }
 

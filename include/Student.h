@@ -46,8 +46,18 @@ class Student {
       return (m_testName == rhs.m_testName) && (m_date == rhs.m_date);
     }
 
-    // Enable JSON serialization for test
-    NLOHMANN_DEFINE_TYPE_INTRUSIVE(test, m_testName, m_grade, m_date)
+    // 1. Serialize: test -> JSON
+    friend void to_json(nlohmann::json& j, const test& t) {
+      j = nlohmann::json{
+          {"testName", t.m_testName}, {"grade", t.m_grade}, {"date", t.m_date}};
+    }
+
+    // 2. Deserialize: JSON -> test
+    friend void from_json(const nlohmann::json& j, test& t) {
+      t.m_testName = j.value("testName", "");
+      t.m_grade = j.value("grade", 0.0f);
+      t.m_date = j.value("date", decltype(t.m_date){});
+    }
   };  // test
   std::string m_studentID;
   std::string m_emailAddr;
@@ -97,6 +107,13 @@ class Student {
   }
   // clear the object
   void clear() { *this = Student{}; }
+
+  // empty
+  bool empty() const noexcept {
+    return m_studentID.empty() && m_emailAddr.empty() && m_lName.empty() &&
+           m_fName.empty() && m_classPeriod == 0 && m_tests.empty() &&
+           m_school.empty();
+  }
 
   // rmove a test
   void removeTest(const std::string& tName, const DT::Date& d) {
@@ -159,8 +176,27 @@ class Student {
     return student;
   }
 
-  NLOHMANN_DEFINE_TYPE_INTRUSIVE(Student, m_studentID, m_emailAddr, m_lName,
-                                 m_fName, m_classPeriod, m_school, m_tests)
+  // 1. Serialize: Student -> JSON
+  friend void to_json(nlohmann::json& j, const Student& s) {
+    j = nlohmann::json{{"studentID", s.m_studentID},
+                       {"email", s.m_emailAddr},
+                       {"lastName", s.m_lName},
+                       {"firstName", s.m_fName},
+                       {"classPeriod", s.m_classPeriod},
+                       {"school", s.m_school},
+                       {"tests", s.m_tests}};
+  }
+
+  // 2. Deserialize: JSON -> Student
+  friend void from_json(const nlohmann::json& j, Student& s) {
+    s.m_studentID = j.value("studentID", decltype(s.m_studentID){});
+    s.m_emailAddr = j.value("email", "");
+    s.m_lName = j.value("lastName", "");
+    s.m_fName = j.value("firstName", "");
+    s.m_classPeriod = j.value("classPeriod", decltype(s.m_classPeriod){});
+    s.m_school = j.value("school", School{});
+    s.m_tests = j.value("tests", decltype(s.m_tests){});
+  }
 };  // Student
 }  // namespace AA
 

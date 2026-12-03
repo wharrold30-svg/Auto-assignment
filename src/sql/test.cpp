@@ -3,6 +3,7 @@
 #include <mysql++/mysql++.h>
 
 #include "Date.h"
+#include "Gradebook.h"
 #include "Log.h"
 #include "OpenTest.h"
 
@@ -247,10 +248,13 @@ bool AA::Data::test::loadTestWithQuestions(const std::string& testId,
     query << "SELECT t.*, "
           << "th.l_name, th.f_name, th.email_addr, "
           << "s.name AS school_name, s.address AS school_address, "
-          << "s.gradebook AS school_gradebook "
+          << "s.gradebook AS school_gradebook, "
+          << "g.url AS gradebook_url, g.post_temp_script AS "
+             "gradebook_post_temp "  // <-- Added
           << "FROM tests t "
           << "JOIN teachers th ON t.teacher_id = th.teacher_id "
           << "JOIN schools s ON th.school_name = s.name "
+          << "LEFT JOIN gradebooks g ON s.gradebook = g.name "  // <-- Added
           << "WHERE t.test_id = " << mysqlpp::quote << testId << " LIMIT 1";
 
     mysqlpp::StoreQueryResult res = query.store();
@@ -258,9 +262,20 @@ bool AA::Data::test::loadTestWithQuestions(const std::string& testId,
       return false;
     }
 
+    // <-- Added Gradebook construction
+    AA::Gradebook gradebook;
+    gradebook.setName(res[0]["school_gradebook"].c_str());
+    if (!res[0]["gradebook_url"].is_null()) {
+      gradebook.setURL(res[0]["gradebook_url"].c_str());
+    }
+    if (!res[0]["gradebook_post_temp"].is_null()) {
+      gradebook.setPostTemp(res[0]["gradebook_post_temp"].c_str());
+    }
+
+    // <-- Changed 3rd argument from res[0]["school_gradebook"].c_str() to
+    // gradebook
     AA::School school(res[0]["school_name"].c_str(),
-                      res[0]["school_address"].c_str(),
-                      res[0]["school_gradebook"].c_str());
+                      res[0]["school_address"].c_str(), gradebook);
 
     AA::Teacher teacher(res[0]["teacher_id"].c_str(), res[0]["l_name"].c_str(),
                         res[0]["f_name"].c_str(), res[0]["email_addr"].c_str(),

@@ -24,6 +24,9 @@ class school : public DataBase<school, AA::School> {
 
   virtual std::string getTableName() const override { return "schools"; }
 
+  bool read(const std::string& idColumn, const std::string& idValue,
+            AA::School& out_model) const;
+
   bool transferStudentSchool(const std::string& studentId,
                              const std::string& newSchoolName);
 

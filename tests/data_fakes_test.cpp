@@ -19,6 +19,7 @@
 #include "fakes/FakeStudent.h"
 #include "fakes/FakeTeacher.h"
 #include "fakes/FakeTest.h"
+
 namespace {
 
 class FakesSuiteTest : public ::testing::Test {
@@ -46,13 +47,13 @@ class FakesSuiteTest : public ::testing::Test {
     AA::School northHigh;
     northHigh.setName("North High");
     northHigh.setAddress("100 North St");
-    northHigh.setGradebook("Canvas");
+    northHigh.setGradebook(gbA);
     store.schools["North High"] = northHigh;
 
     AA::School southHigh;
     southHigh.setName("South High");
     southHigh.setAddress("200 South Ave");
-    southHigh.setGradebook("PowerSchool");
+    southHigh.setGradebook(gbB);
     store.schools["South High"] = southHigh;
 
     AA::Teacher t1;

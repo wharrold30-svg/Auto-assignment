@@ -2,13 +2,24 @@
 
 #include <gtest/gtest.h>
 
+#include "Gradebook.h"
 #include "School.h"
 
 // Test fixture or helper for common setup
 class TeacherTest : public ::testing::Test {
  protected:
-  AA::School defaultSchool{"Lincoln High", "123 Education St", "Gradebook_A"};
-  AA::School otherSchool{"Washington High", "456 Learning Ave", "Gradebook_B"};
+  AA::Gradebook gbA;
+  AA::Gradebook gbB;
+  AA::School defaultSchool;
+  AA::School otherSchool;
+
+  void SetUp() override {
+    gbA.setName("Gradebook_A");
+    gbB.setName("Gradebook_B");
+
+    defaultSchool = AA::School{"Lincoln High", "123 Education St", gbA};
+    otherSchool = AA::School{"Washington High", "456 Learning Ave", gbB};
+  }
 };
 
 // 1. Testing Default Constructor
@@ -87,9 +98,13 @@ TEST_F(TeacherTest, EqualityOperator) {
 
 // 6. Testing Three-Way Comparison Operator (operator<=>)
 TEST_F(TeacherTest, SpaceshipOperator) {
-  AA::School schoolA("A School", "1 St", "GB1");
-  AA::School schoolB("B School", "2 St", "GB2");
+  AA::Gradebook gb1;
+  gb1.setName("GB1");
+  AA::Gradebook gb2;
+  gb2.setName("GB2");
 
+  AA::School schoolA("A School", "1 St", gb1);
+  AA::School schoolB("B School", "2 St", gb2);
   AA::Teacher t1("Alice", "A", "1", "a@school.com", schoolA);
   AA::Teacher t2("Bob", "B", "2", "b@school.com", schoolA);
   AA::Teacher t3("Charlie", "C", "3", "a@school.com", schoolB);

@@ -22,7 +22,7 @@ class QandA {
  private:
   std::string m_question;
   std::string m_answer;
-  std::size_t m_id;
+  std::size_t m_id{0};
   std::string m_testID;
 
  public:
@@ -40,6 +40,12 @@ class QandA {
   void setID(const std::size_t id) { m_id = id; }
   void setTestID(std::string_view id) { m_testID = id; }
 
+  void clear() { *this = QandA{}; }
+
+  bool empty() const noexcept {
+    return m_question.empty() && m_answer.empty() && m_id == 0 &&
+           m_testID.empty();
+  }
   std::strong_ordering operator<=>(const QandA&) const = default;
   bool operator==(const QandA&) const = default;
 
@@ -79,7 +85,21 @@ class QandA {
     return qa;
   }
 
-  NLOHMANN_DEFINE_TYPE_INTRUSIVE(QandA, m_question, m_answer, m_id, m_testID)
+  // 1. Serialize: QandA -> JSON
+  friend void to_json(nlohmann::json& j, const QandA& q) {
+    j = nlohmann::json{{"question", q.m_question},
+                       {"answer", q.m_answer},
+                       {"id", q.m_id},
+                       {"testID", q.m_testID}};
+  }
+
+  // 2. Deserialize: JSON -> QandA
+  friend void from_json(const nlohmann::json& j, QandA& q) {
+    q.m_question = j.value("question", "");
+    q.m_answer = j.value("answer", "");
+    q.m_id = j.value("id", 0);
+    q.m_testID = j.value("testID", "");
+  }
 };  // QandA
 
 using TestVec = std::vector<QandA>;
@@ -88,7 +108,7 @@ class Test {
  private:
   class studentExt : public Student {
    private:
-    std::size_t m_id;
+    std::size_t m_id{0};
     std::string m_testID;
     std::vector<std::string> m_returnTest;
     std::vector<std::size_t> m_wrongAnswers;
@@ -192,8 +212,24 @@ class Test {
       return ext;
     }
 
-    NLOHMANN_DEFINE_TYPE_INTRUSIVE(studentExt, m_returnTest, m_wrongAnswers,
-                                   m_grade, m_testID, m_id)
+    // 1. Serialize: studentExt -> JSON
+    friend void to_json(nlohmann::json& j, const studentExt& s) {
+      j = nlohmann::json{{"returnTest", s.m_returnTest},
+                         {"wrongAnswers", s.m_wrongAnswers},
+                         {"grade", s.m_grade},
+                         {"testID", s.m_testID},
+                         {"id", s.m_id}};
+    }
+
+    // 2. Deserialize: JSON -> studentExt
+    friend void from_json(const nlohmann::json& j, studentExt& s) {
+      s.m_returnTest = j.value("returnTest", decltype(s.m_returnTest){});
+      s.m_wrongAnswers = j.value("wrongAnswers", decltype(s.m_wrongAnswers){});
+      s.m_grade = j.value("grade", 0.0f);
+      s.m_testID = j.value("testID", decltype(s.m_testID){});
+      s.m_id = j.value("id", 0);
+    }
+
   };  // studentExt
   std::string m_name;
   Teacher m_teacher;
@@ -281,6 +317,13 @@ class Test {
   // clear
   void clear() { *this = Test{}; }
 
+  // empty
+  bool empty() const noexcept {
+    return m_name.empty() && m_teacher.empty() && m_subject.empty() &&
+           m_testID.empty() && m_description.empty() && m_students.empty() &&
+           m_level == 0;
+  }
+
   // random returns a testVec with the questions and answers shuffled
   TestVec random() const;
 
@@ -332,9 +375,31 @@ class Test {
     }
   }
 
-  NLOHMANN_DEFINE_TYPE_INTRUSIVE(Test, m_name, m_teacher, m_dueDate, m_sentDate,
-                                 m_test, m_students, m_description, m_subject,
-                                 m_level)
+  // 1. Serialize: Test -> JSON
+  friend void to_json(nlohmann::json& j, const Test& t) {
+    j = nlohmann::json{{"name", t.m_name},
+                       {"teacher", t.m_teacher},
+                       {"dueDate", t.m_dueDate},
+                       {"sentDate", t.m_sentDate},
+                       {"test", t.m_test},
+                       {"students", t.m_students},
+                       {"description", t.m_description},
+                       {"subject", t.m_subject},
+                       {"level", t.m_level}};
+  }
+
+  // 2. Deserialize: JSON -> Test
+  friend void from_json(const nlohmann::json& j, Test& t) {
+    t.m_name = j.value("name", "");
+    t.m_teacher = j.value("teacher", Teacher{});
+    t.m_dueDate = j.value("dueDate", decltype(t.m_dueDate){});
+    t.m_sentDate = j.value("sentDate", decltype(t.m_sentDate){});
+    t.m_test = j.value("test", decltype(t.m_test){});
+    t.m_students = j.value("students", decltype(t.m_students){});
+    t.m_description = j.value("description", "");
+    t.m_subject = j.value("subject", "");
+    t.m_level = j.value("level", decltype(t.m_level){});
+  }
 };  // Test
 std::size_t maxNameLength(const Test::studentGradeMap& students);
 

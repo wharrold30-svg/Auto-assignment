@@ -17,6 +17,32 @@ class Gradebook {
 
  public:
   Gradebook() = default;
+  Gradebook(const Gradebook& other)
+      : m_name{other.m_name},
+        m_url{other.m_url},
+        m_postTemp{other.m_postTemp} {}
+  Gradebook& operator=(const Gradebook& other) {
+    if (this != &other) {
+      m_name = other.m_name;
+      m_url = other.m_url;
+      m_postTemp = other.m_postTemp;
+    }
+    return *this;
+  }
+
+  Gradebook(Gradebook&& other) noexcept
+      : m_name{std::move(other.m_name)},
+        m_url{std::move(other.m_url)},
+        m_postTemp{std::move(other.m_postTemp)} {}
+
+  Gradebook& operator=(Gradebook&& other) noexcept {
+    if (this != &other) {  // Guard against self-assignment
+      m_name = std::move(other.m_name);
+      m_url = std::move(other.m_url);
+      m_postTemp = std::move(other.m_postTemp);
+    }
+    return *this;
+  }
   // getters
   const std::string& getName() const { return m_name; }
   const std::string& getURL() const { return m_url; }
@@ -26,6 +52,14 @@ class Gradebook {
   void setName(std::string_view str) { m_name = str; }
   void setURL(std::string_view str) { m_url = str; }
   void setPostTemp(std::string_view str) { m_postTemp = str; }
+
+  // clear
+  void clear() { *this = Gradebook{}; }
+
+  // empty
+  bool empty() const noexcept {
+    return m_name.empty() && m_url.empty() && m_postTemp.empty();
+  }
 
   std::strong_ordering operator<=>(const Gradebook& rhs) const {
     return m_name <=> rhs.m_name;
@@ -50,7 +84,18 @@ class Gradebook {
     return gb;
   }
 
-  NLOHMANN_DEFINE_TYPE_INTRUSIVE(Gradebook, m_name, m_url, m_postTemp)
+  // 1. Serialize: Gradebook -> JSON
+  friend void to_json(nlohmann::json& j, const Gradebook& g) {
+    j = nlohmann::json{
+        {"name", g.m_name}, {"url", g.m_url}, {"postTemplate", g.m_postTemp}};
+  }
+
+  // 2. Deserialize: JSON -> Gradebook
+  friend void from_json(const nlohmann::json& j, Gradebook& g) {
+    g.m_name = j.value("name", "");
+    g.m_url = j.value("url", "");
+    g.m_postTemp = j.value("postTemplate", "");
+  }
 };
 }  // namespace AA
 #endif

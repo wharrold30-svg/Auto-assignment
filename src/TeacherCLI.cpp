@@ -1,0 +1,211 @@
+// src/TeacherCLI.cpp
+#include "TeacherCLI.h"
+
+#include <algorithm>
+#include <cctype>
+#include <expected>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+#include "Hash.h"
+#include "ServerClient.h"
+#include "Teacher.h"
+#include "nlohmann/json.hpp"
+
+namespace {
+
+nlohmann::json makeErrorJson(std::string_view action,
+                             std::string_view message) {
+  return nlohmann::json{
+      {"status", "error"},
+      {"data", "teacher"},
+      {"action", action},
+      {"message", message},
+  };
+}
+
+std::string_view transportErrorMessage(
+    AA::Client::TransportError err) noexcept {
+  using AA::Client::TransportError;
+  switch (err) {
+    case TransportError::NotConnected:
+    case TransportError::ConnectFailed:
+      return "Connection failed";
+    case TransportError::SendFailed:
+      return "Send failed";
+    case TransportError::ReceiveFailed:
+      return "Receive failed";
+    case TransportError::InvalidJson:
+      return "Invalid server response";
+    default:
+      return "Login Error";
+  }
+}
+
+bool is_valid_0_to_10(const std::string& input, int& out_value) {
+  // 1. Ensure non-empty and all characters are ASCII digits (rejects "-", ".",
+  // spaces, letters)
+  if (input.empty() ||
+      !std::all_of(input.begin(), input.end(),
+                   [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+    return false;
+  }
+
+  // 2. Convert safely (handles numbers like "9999999999999999999" without
+  // crashing)
+  try {
+    int val = std::stoi(input);
+    if (val >= 0 && val <= 10) {
+      out_value = val;
+      return true;
+    }
+  } catch (const std::out_of_range&) {
+    return false;
+  }
+
+  return false;
+}
+}  // namespace
+
+std::expected<AA::Teacher, nlohmann::json>
+AA::Cli::TeacherCli::authenticateTeacher(std::string_view teacherID,
+                                         std::string_view password) {
+  if (teacherID.empty() || password.empty()) {
+    return std::unexpected(makeErrorJson("Log in", "empty username/password"));
+  }
+  const nlohmann::json credsPayload = {
+      {"data", "teacher"},
+      {"action", "get_credentials"},
+      {"payload", {{"teacher_id", teacherID}}},
+  };
+
+  const auto credsResult = m_client.sendRequest(credsPayload);
+  if (!credsResult.has_value()) {
+    return std::unexpected(makeErrorJson(
+        "get_credentials", transportErrorMessage(credsResult.error())));
+  }
+
+  const auto& credsJson = *credsResult;
+  if (credsJson.value("status", "") != "ok" || !credsJson.contains("result") ||
+      !credsJson["result"].is_object()) {
+    const std::string msg =
+        credsJson.value("message", "Invalid username or password");
+    return std::unexpected(makeErrorJson("get_credentials", msg));
+  }
+
+  const auto& credsData = credsJson["result"];
+  if (!credsData.contains("salt") || !credsData["salt"].is_string() ||
+      !credsData.contains("password") || !credsData["password"].is_string()) {
+    return std::unexpected(
+        makeErrorJson("get_credentials", "Invalid username or password"));
+  }
+
+  const std::string expectedHash = Hash::Hash{}(
+      std::string{password} + credsData["salt"].get<std::string>());
+  if (expectedHash != credsData["password"].get<std::string>()) {
+    return std::unexpected(
+        makeErrorJson("get_credentials", "Invalid username or password"));
+  }
+
+  const nlohmann::json teacherPayload = {
+      {"data", "teacher"},
+      {"action", "get"},
+      {"payload", {{"teacher_id", teacherID}}},
+  };
+
+  const auto teacherResult = m_client.sendRequest(teacherPayload);
+  if (!teacherResult.has_value()) {
+    return std::unexpected(
+        makeErrorJson("get", transportErrorMessage(teacherResult.error())));
+  }
+
+  const auto& teacherJson = *teacherResult;
+  if (teacherJson.value("status", "") != "ok" ||
+      !teacherJson.contains("result") || !teacherJson["result"].is_object()) {
+    const std::string msg =
+        teacherJson.value("message", "Failed to load teacher profile");
+    return std::unexpected(makeErrorJson("get", msg));
+  }
+
+  const auto& teacherData = teacherJson["result"];
+  const auto& target =
+      teacherData.contains("teacher") && teacherData["teacher"].is_object()
+          ? teacherData["teacher"]
+          : teacherData;
+
+  try {
+    return std::expected<AA::Teacher, nlohmann::json>(target.get<Teacher>());
+  } catch (const nlohmann::json::exception&) {
+    return std::unexpected(
+        makeErrorJson("get", "Malformed teacher record in response"));
+  }
+}
+
+void AA::Cli::TeacherCli::printMenu() const {
+  m_out << "\n=== Teacher CLI ===\n"
+        << "1. Log in\n"
+        << "2. Exit\n"
+        << "Choice: ";
+}
+
+std::expected<AA::Teacher, nlohmann::json>
+AA::Cli::TeacherCli::handleLoginPrompt() {
+  std::string teacherID;
+  std::string password;
+
+  m_out << "Teacher ID: ";
+  std::getline(m_in >> std::ws, teacherID);
+  m_out << "Password: ";
+  std::getline(m_in, password);
+
+  return authenticateTeacher(teacherID, password);
+}
+
+void AA::Cli::TeacherCli::handlePrintRoster() {
+  m_out
+      << "\nPlease type in a class period or 0 for all for all class periods\n";
+  std::string input;
+  if (!std::getline(m_in, input)) {
+    m_out << "Error processing input\n";
+    return;
+  }
+  int num{-1};
+  if (!is_valid_0_to_10(input, num)) {
+    m_out << "Invalid: must be an integer from 0 to 10.\n";
+  }
+}
+
+void AA::Cli::TeacherCli::run() {
+  if (!m_client.isConnected()) {
+    m_out << "Failed to connect to server.\n";
+    return;
+  }
+
+  std::string line;
+  while (true) {
+    printMenu();
+    if (!std::getline(m_in >> std::ws, line)) {
+      break;
+    }
+    if (line == "1") {
+      if (loggedIn()) {
+        m_out << "You are already logged in\n";
+        continue;
+      }
+      const auto ret = handleLoginPrompt();
+      if (!ret) {
+        m_out << ret.error().value("message", "Login failed") << "\n";
+        continue;
+      }
+      m_teacher = *ret;
+      m_out << "Log in successful\n";
+    } else if (line == "2") {
+      m_client.disconnect();
+      break;
+    } else {
+      m_out << "Unknown option.\n";
+    }
+  }
+}

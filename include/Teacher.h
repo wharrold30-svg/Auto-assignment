@@ -46,6 +46,12 @@ class Teacher {
   // clear
   inline void clear() { *this = Teacher{}; }
 
+  // empty
+  bool empty() const noexcept {
+    return m_lName.empty() && m_fName.empty() && m_teacherID.empty() &&
+           m_emailAddr.empty() && m_school.empty();
+  }
+
   // spaceship operator overload sothat teacher objects are ordered according to
   // their school first then their email address
   std::strong_ordering operator<=>(const Teacher& rhs) const {
@@ -80,8 +86,23 @@ class Teacher {
     );
   }
 
-  NLOHMANN_DEFINE_TYPE_INTRUSIVE(Teacher, m_lName, m_fName, m_teacherID,
-                                 m_emailAddr, m_school)
+  // 1. Serialize: Teacher -> JSON
+  friend void to_json(nlohmann::json& j, const Teacher& t) {
+    j = nlohmann::json{{"lastName", t.m_lName},
+                       {"firstName", t.m_fName},
+                       {"teacherID", t.m_teacherID},
+                       {"email", t.m_emailAddr},
+                       {"school", t.m_school}};
+  }
+
+  // 2. Deserialize: JSON -> Teacher
+  friend void from_json(const nlohmann::json& j, Teacher& t) {
+    t.m_lName = j.value("lastName", "");
+    t.m_fName = j.value("firstName", "");
+    t.m_teacherID = j.value("teacherID", decltype(t.m_teacherID){});
+    t.m_emailAddr = j.value("email", "");
+    t.m_school = j.value("school", School{});
+  }
 };  // Teacher
 }  // namespace AA
 
