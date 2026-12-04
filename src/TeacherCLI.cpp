@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "Hash.h"
+#include "OpenTest.h"
 #include "ServerClient.h"
 #include "Student.h"
 #include "Teacher.h"
@@ -104,10 +105,12 @@ void displayRoster(std::ostream& out, const nlohmann::json& rosterJson) {
     out << " GPA: " << student.calculateGPA() << "\n";
   }
 }
-void clearScreen(std::ostream& out) {
-  // \033[2J clears the visible screen
-  // \033[1;1H moves the cursor to row 1, column 1
-  out << "\033[2J\033[1;1H" << std::flush;
+
+void handleSelectedTest(std::ostream& out, const AA::Test& test) {
+  out << test;
+}
+void handleSelectedOpenTest(std::ostream& out, const AA::OpenTest& test) {
+  out << test;
 }
 }  // namespace
 
@@ -239,11 +242,54 @@ void AA::Cli::TeacherCli::handlePrintRoster() {
   displayRoster(m_out, rosterJson);
 }
 
+void AA::Cli::TeacherCli::handlePrintTeacherTests() {
+  runPaginatedMenu<AA::Test>(
+      "Your Tests", "No tests found.", "Select Test",
+      // 1. Fetch page
+      [this](size_t page, size_t pageSize,
+             AA::Client::PaginatedResponse<AA::Test>& out) {
+        return m_client.loadTestsForTeacher(m_teacher.getTeacherID(), page,
+                                            pageSize, out);
+      },
+      // 2. Print row
+      [this](const AA::Test& test) {
+        m_out << test.getTestName() << " [ID: " << test.getTestID() << "]"
+              << " - Created on: " << test.getDueDate().toStringWithDay();
+      },
+      // 3. Handle selection (screen is already cleared right before this runs)
+      [this](const AA::Test& selectedTest) {
+        handleSelectedTest(m_out, selectedTest);
+      });
+}
+
+void AA::Cli::TeacherCli::handlePrintTeacherOpenTests() {
+  runPaginatedMenu<AA::OpenTest>(
+      "Open Tests", "No open tests found.", "Select Open Test",
+      // 1. Fetch page
+      [this](size_t page, size_t pageSize,
+             AA::Client::PaginatedResponse<AA::OpenTest>& out) {
+        return m_client.loadOpenTestsForTeacher(m_teacher.getTeacherID(), page,
+                                                pageSize, out);
+      },
+      // 2. Print row
+      [this](const AA::OpenTest& openTest) {
+        m_out << "Test ID: " << openTest.getTestID()
+              << " | Due: " << openTest.getDueDate().toStringWithDay()
+              << " | Status: " << openTest.getStatus();
+      },
+      // 3. Handle selection (screen is already cleared right before this runs)
+      [this](const AA::OpenTest& selectedOpenTest) {
+        handleSelectedOpenTest(m_out, selectedOpenTest);
+      });
+}
+
 void AA::Cli::TeacherCli::printMenu() const {
   m_out << "\n=== Teacher CLI ===\n"
         << "1. Log in\n"
         << "2. Roster\n"
-        << "3. Exit\n"
+        << "3. Your Tests\n"
+        << "4. Your Open Tests\n"
+        << "5. Exit\n"
         << "Choice: ";
 }
 
@@ -255,7 +301,7 @@ void AA::Cli::TeacherCli::run() {
 
   std::string line;
   while (true) {
-    clearScreen(m_out);
+    clearScreen();
     printMenu();
     if (!std::getline(m_in >> std::ws, line)) {
       break;
@@ -265,7 +311,7 @@ void AA::Cli::TeacherCli::run() {
         m_out << "You are already logged in\n";
         continue;
       }
-      clearScreen(m_out);
+      clearScreen();
       const auto ret = handleLoginPrompt();
       if (!ret) {
         m_out << ret.error().value("message", "Login failed") << "\n";
@@ -278,10 +324,26 @@ void AA::Cli::TeacherCli::run() {
         m_out << "\nLog in requires!\n";
         continue;
       }
-      clearScreen(m_out);
+      clearScreen();
       handlePrintRoster();
       continue;
     } else if (line == "3") {
+      if (!loggedIn()) {
+        m_out << "\nLog in requires!\n";
+        continue;
+      }
+      clearScreen();
+      handlePrintTeacherTests();
+      continue;
+    } else if (line == "4") {
+      if (!loggedIn()) {
+        m_out << "\nLog in requires!\n";
+        continue;
+      }
+      clearScreen();
+      handlePrintTeacherOpenTests();
+      continue;
+    } else if (line == "5") {
       m_client.disconnect();
       break;
     } else {

@@ -1,5 +1,7 @@
 #include "ServerClient.h"
 
+#include "nlohmann/json.hpp"
+
 AA::Client::ServerClient::ServerClient(std::string host, std::uint16_t port)
     : m_host{std::move(host)}, m_port{port}, m_conn{m_host, m_port} {}
 
@@ -38,4 +40,63 @@ AA::Client::ServerClient::sendRequest(const nlohmann::json& payload) {
   } catch (const nlohmann::json::parse_error&) {
     return std::unexpected(TransportError::InvalidJson);
   }
+}
+
+bool AA::Client::ServerClient::loadTestsForTeacher(
+    const std::string& teacherId, size_t page, size_t pageSize,
+    PaginatedResponse<AA::Test>& out_response) {
+  nlohmann::json request = {
+      {"data", "teacher"},
+      {"action", "get_tests"},
+      {"payload",
+       {{"teacher_id", teacherId}, {"page", page}, {"page_size", pageSize}}}};
+  auto res = sendRequest(request);
+  if (!res) {
+    return false;
+  }
+  nlohmann::json response = res.value();
+  if (response.value("status", "") != "ok") {
+    return false;
+  }
+
+  const auto& data =
+      response.contains("payload") ? response["payload"] : response["result"];
+
+  out_response.tests = data.value("tests", std::vector<AA::Test>{});
+  out_response.page = data.value("page", size_t{1});
+  out_response.pageSize = data.value("page_size", pageSize);
+  out_response.totalItems = data.value("total_tests", size_t{0});
+  out_response.totalPages = data.value("total_pages", size_t{0});
+
+  return true;
+}
+
+bool AA::Client::ServerClient::loadOpenTestsForTeacher(
+    const std::string& teacherId, size_t page, size_t pageSize,
+    PaginatedResponse<AA::OpenTest>& out_response) {
+  nlohmann::json request = {
+      {"data", "teacher"},
+      {"action", "get_open_tests"},
+      {"payload",
+       {{"teacher_id", teacherId}, {"page", page}, {"page_size", pageSize}}}};
+
+  auto res = sendRequest(request);
+  if (!res) {
+    return false;
+  }
+  nlohmann::json response = res.value();
+  if (response.value("status", "") != "ok") {
+    return false;
+  }
+
+  const auto& data =
+      response.contains("payload") ? response["payload"] : response["result"];
+
+  out_response.tests = data.value("open_tests", std::vector<AA::OpenTest>{});
+  out_response.page = data.value("page", size_t{1});
+  out_response.pageSize = data.value("page_size", pageSize);
+  out_response.totalItems = data.value("total_tests", size_t{0});
+  out_response.totalPages = data.value("total_pages", size_t{0});
+
+  return true;
 }

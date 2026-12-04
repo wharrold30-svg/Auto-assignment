@@ -3,7 +3,9 @@
 #include <cstdint>
 #include <expected>
 
+#include "OpenTest.h"
 #include "RealConnection.h"
+#include "Test.h"
 #include "nlohmann/json.hpp"
 
 namespace AA {
@@ -16,6 +18,15 @@ enum class TransportError {
   InvalidJson,
 };  // TransportError
 
+template <typename T>
+struct PaginatedResponse {
+  std::vector<T> tests;
+  size_t page = 1;
+  size_t pageSize = 5;
+  size_t totalItems = 0;
+  size_t totalPages = 0;
+};
+
 class ServerClient {
  public:
   ServerClient(std::string host, std::uint16_t port);
@@ -25,6 +36,14 @@ class ServerClient {
 
   std::expected<nlohmann::json, TransportError> sendRequest(
       const nlohmann::json& payload);
+
+  bool loadTestsForTeacher(const std::string& teacherId, size_t page,
+                           size_t pageSize,
+                           PaginatedResponse<AA::Test>& out_response);
+
+  bool loadOpenTestsForTeacher(const std::string& teacherId, size_t page,
+                               size_t pageSize,
+                               PaginatedResponse<AA::OpenTest>& out_response);
 
  private:
   std::string m_host;

@@ -254,14 +254,27 @@ class TeacherHandler final : public Handler {
     const std::string teacherId =
         requireField<std::string>(payload, "teacher_id");
 
+    // Extract optional pagination fields with safe defaults
+    const size_t page = payload.value("page", size_t{1});
+    const size_t pageSize = payload.value("page_size", size_t{10});
+
+    size_t totalTests = 0;
+    size_t totalPages = 0;
     std::vector<AA::Test> tests;
-    if (!repo.loadTestsForTeacher(teacherId, tests)) {
+
+    if (!repo.loadTestsForTeacher(teacherId, tests, page, pageSize, &totalTests,
+                                  &totalPages)) {
       return error("load_tests", "Failed to load tests for teacher");
     }
 
     nlohmann::json result = nlohmann::json::object();
     result["teacher_id"] = teacherId;
     result["tests"] = tests;
+    result["page"] = (page > 0) ? page : 1;
+    result["page_size"] = pageSize;
+    result["total_tests"] = totalTests;
+    result["total_pages"] = totalPages;
+
     return ok("load_tests", std::move(result));
   }
 

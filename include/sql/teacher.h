@@ -33,15 +33,21 @@ class teacher : public DataBase<teacher, AA::Teacher> {
                        const std::string& password);
 
   bool loadTestsForTeacher(const std::string& teacherId,
-                           std::vector<AA::Test>& out_tests);
+                           std::vector<AA::Test>& out_tests, size_t page = 1,
+                           size_t pageSize = 10,
+                           size_t* out_totalCount = nullptr,
+                           size_t* out_totalPages = nullptr);
+
+  bool loadOpenTestsForTeacher(const std::string& teacherId,
+                               std::vector<AA::OpenTest>& out_tests,
+                               size_t page = 1, size_t pageSize = 10,
+                               size_t* out_totalCount = nullptr,
+                               size_t* out_totalPages = nullptr);
 
   bool assignOpenTestToStudent(const std::string& studentId, int openTestId);
 
   bool assignOpenTestToMultipleStudents(
       const std::vector<std::string>& studentIds, int openTestId);
-
-  bool loadOpenTestsForTeacher(const std::string& teacherId,
-                               std::vector<AA::OpenTest>& out_tests);
 
   bool loadTeacherRoster(const std::string& teacherId,
                          std::vector<Student>& out_roster);

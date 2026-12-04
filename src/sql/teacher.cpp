@@ -13,7 +13,10 @@
 #include "Test.h"
 
 bool AA::Data::teacher::loadTestsForTeacher(const std::string& teacherId,
-                                            std::vector<AA::Test>& out_tests) {
+                                            std::vector<AA::Test>& out_tests,
+                                            size_t page, size_t pageSize,
+                                            size_t* out_totalCount,
+                                            size_t* out_totalPages) {
   if (!m_conn.connected()) {
     AA::SaveErrorLog(
         "Database connection is inactive while trying to load teacher tests.");
@@ -21,9 +24,48 @@ bool AA::Data::teacher::loadTestsForTeacher(const std::string& teacherId,
   }
 
   out_tests.clear();
+  if (out_totalCount) *out_totalCount = 0;
+  if (out_totalPages) *out_totalPages = 0;
+
+  if (pageSize == 0) {
+    return true;
+  }
+
+  const size_t safePage = (page > 0) ? page : 1;
+  const size_t offset = (safePage - 1) * pageSize;
+
   try {
-    // 1. Join tests, teachers, schools, and gradebooks tables to fetch all
-    // fields for the entire collection
+    // 1. Run SELECT COUNT(*) if the caller requested total count or total pages
+    if (out_totalCount || out_totalPages) {
+      mysqlpp::Query count_query = m_conn.query();
+      count_query << "SELECT COUNT(*) AS total "
+                  << "FROM tests t "
+                  << "JOIN teachers th ON t.teacher_id = th.teacher_id "
+                  << "JOIN schools s ON th.school_name = s.name "
+                  << "WHERE t.teacher_id = " << mysqlpp::quote << teacherId;
+
+      mysqlpp::StoreQueryResult count_res = count_query.store();
+      if (!count_res || count_res.num_rows() == 0) {
+        return false;
+      }
+
+      const size_t totalRows = static_cast<size_t>(count_res[0]["total"]);
+
+      if (out_totalCount) {
+        *out_totalCount = totalRows;
+      }
+      if (out_totalPages) {
+        *out_totalPages =
+            (totalRows == 0) ? 0 : (totalRows + pageSize - 1) / pageSize;
+      }
+
+      // Early exit: no matching tests exist, so skip the main SELECT query
+      if (totalRows == 0) {
+        return true;
+      }
+    }
+
+    // 2. Fetch the requested page of tests
     mysqlpp::Query query = m_conn.query();
     query
         << "SELECT t.*, "
@@ -36,13 +78,16 @@ bool AA::Data::teacher::loadTestsForTeacher(const std::string& teacherId,
         << "JOIN schools s ON th.school_name = s.name "
         << "LEFT JOIN gradebooks g ON s.gradebook = g.name "
         << "WHERE t.teacher_id = " << mysqlpp::quote << teacherId
-        << " ORDER BY t.due_date DESC";
+        << " ORDER BY t.due_date DESC, t.test_id DESC"
+        << " LIMIT " << pageSize << " OFFSET " << offset;
 
     mysqlpp::StoreQueryResult res = query.store();
     if (!res) return false;
 
+    out_tests.reserve(res.num_rows());
+
     for (size_t i = 0; i < res.num_rows(); ++i) {
-      // 2. Reconstruct Gradebook and School objects
+      // 3. Reconstruct Gradebook and School objects
       AA::Gradebook gradebook;
       gradebook.setName(res[i]["school_gradebook"].c_str());
       if (!res[i]["gradebook_url"].is_null()) {
@@ -55,12 +100,12 @@ bool AA::Data::teacher::loadTestsForTeacher(const std::string& teacherId,
       AA::School school(res[i]["school_name"].c_str(),
                         res[i]["school_address"].c_str(), gradebook);
 
-      // 3. Reconstruct Teacher object
+      // 4. Reconstruct Teacher object
       AA::Teacher teacher(res[i]["teacher_id"].c_str(),
                           res[i]["l_name"].c_str(), res[i]["f_name"].c_str(),
                           res[i]["email_addr"].c_str(), school);
 
-      // 4. Map query row to SSQLS::tests
+      // 5. Map query row to SSQLS::tests
       SSQLS::tests test_row;
       test_row.test_id = res[i]["test_id"].c_str();
       test_row.name = res[i]["name"].c_str();
@@ -71,12 +116,11 @@ bool AA::Data::teacher::loadTestsForTeacher(const std::string& teacherId,
       test_row.description = res[i]["description"].c_str();
       test_row.level = res[i]["level"];
 
-      // 5. Use your static fromSSQLS factory method to instantiate Test
+      // 6. Instantiate Test via fromSSQLS
       AA::Test test = AA::Test::fromSSQLS(test_row, teacher);
       test.setID(test_row.test_id);
 
-      // 6. Load and attach all associated questions/answers from test_questions
-      // table
+      // 7. Load and attach questions/answers for this test
       mysqlpp::Query q_query = m_conn.query();
       q_query << "SELECT id, test_id, question, answer FROM test_questions "
               << "WHERE test_id = " << mysqlpp::quote << test_row.test_id
@@ -91,7 +135,6 @@ bool AA::Data::teacher::loadTestsForTeacher(const std::string& teacherId,
       }
       test.setTest(questions);
 
-      // Add fully populated test to the output vector
       out_tests.push_back(test);
     }
 
@@ -136,21 +179,71 @@ bool AA::Data::teacher::assignOpenTestToMultipleStudents(
 }
 
 bool AA::Data::teacher::loadOpenTestsForTeacher(
-    const std::string& teacherId, std::vector<AA::OpenTest>& out_tests) {
-  if (!m_conn.connected()) return false;
+    const std::string& teacherId, std::vector<AA::OpenTest>& out_tests,
+    size_t page, size_t pageSize, size_t* out_totalCount,
+    size_t* out_totalPages) {
+  if (!m_conn.connected()) {
+    AA::SaveErrorLog(
+        "Database connection is inactive while trying to load open tests.");
+    return false;
+  }
 
   out_tests.clear();
+  if (out_totalCount) *out_totalCount = 0;
+  if (out_totalPages) *out_totalPages = 0;
+
+  if (pageSize == 0) {
+    return true;
+  }
+
+  const size_t safePage = (page > 0) ? page : 1;
+  const size_t offset = (safePage - 1) * pageSize;
+
   try {
+    // 1. Run SELECT COUNT(*) if total count or total pages was requested
+    if (out_totalCount || out_totalPages) {
+      mysqlpp::Query count_query = m_conn.query();
+      count_query << "SELECT COUNT(*) AS total "
+                  << "FROM open_tests "
+                  << "WHERE teacher_id = " << mysqlpp::quote << teacherId;
+
+      mysqlpp::StoreQueryResult count_res = count_query.store();
+      if (!count_res || count_res.num_rows() == 0) {
+        return false;
+      }
+
+      const size_t totalRows = static_cast<size_t>(count_res[0]["total"]);
+
+      if (out_totalCount) {
+        *out_totalCount = totalRows;
+      }
+      if (out_totalPages) {
+        *out_totalPages =
+            (totalRows == 0) ? 0 : (totalRows + pageSize - 1) / pageSize;
+      }
+
+      // Early exit if the teacher has no open tests
+      if (totalRows == 0) {
+        return true;
+      }
+    }
+
+    // 2. Fetch the requested page of open tests (with deterministic
+    // tie-breaker)
     mysqlpp::Query query = m_conn.query();
-    query
-        << "SELECT id, test_id, teacher_id, creation_date, due_date, duration "
-        << "FROM open_tests WHERE teacher_id = " << mysqlpp::quote << teacherId
-        << " ORDER BY due_date ASC";
+    query << "SELECT id, test_id, teacher_id, creation_date, due_date, "
+             "duration, status "
+          << "FROM open_tests "
+          << "WHERE teacher_id = " << mysqlpp::quote << teacherId
+          << " ORDER BY due_date ASC, id ASC"
+          << " LIMIT " << pageSize << " OFFSET " << offset;
 
     mysqlpp::StoreQueryResult res = query.store();
     if (!res) {
       return false;
     }
+
+    out_tests.reserve(res.num_rows());
 
     for (size_t i = 0; i < res.num_rows(); ++i) {
       int id = res[i]["id"];
@@ -162,10 +255,8 @@ bool AA::Data::teacher::loadOpenTestsForTeacher(
       DT::Date dueDate(res[i]["due_date"].c_str());
 
       unsigned int duration = res[i]["duration"];
-
       std::string status = res[i]["status"].c_str();
 
-      // Construct using your OpenTest constructor
       out_tests.emplace_back(id, testID, tID, creationDate, dueDate, duration,
                              status);
     }
