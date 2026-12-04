@@ -124,7 +124,16 @@ class Date {
     return toTimePoint() == rhs.toTimePoint();
   }
 
-  NLOHMANN_DEFINE_TYPE_INTRUSIVE(Date, m_date, m_isLT)
+  // 1. Serialize: Date -> JSON
+  friend void to_json(nlohmann::json& j, const Date& d) {
+    j = nlohmann::json{{"date", d.m_date}, {"isLT", d.m_isLT}};
+  }
+
+  // 2. Deserialize: JSON -> Date
+  friend void from_json(const nlohmann::json& j, Date& d) {
+    d.m_date = j.value("date", std::tm{});
+    d.m_isLT = j.value("isLT", false);
+  }
 
 };  // Date
 

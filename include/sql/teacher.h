@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "OpenTest.h"
+#include "Student.h"
 #include "Teacher.h"
 #include "Test.h"
 #include "sql/DataBase.h"
@@ -42,9 +43,8 @@ class teacher : public DataBase<teacher, AA::Teacher> {
   bool loadOpenTestsForTeacher(const std::string& teacherId,
                                std::vector<AA::OpenTest>& out_tests);
 
-  bool loadTeacherRoster(
-      const std::string& teacherId,
-      std::vector<std::pair<std::string, unsigned int>>& out_roster);
+  bool loadTeacherRoster(const std::string& teacherId,
+                         std::vector<Student>& out_roster);
 
   bool saveTeacherRoster(
       const std::string& teacherId,
@@ -64,7 +64,7 @@ class teacher : public DataBase<teacher, AA::Teacher> {
 
   bool loadRosterForPeriod(const std::string& teacherId,
                            unsigned int classPeriod,
-                           std::vector<std::string>& out_studentIds) const;
+                           std::vector<Student>& out_studentIds) const;
 
 };  // teacher
 }  // namespace Data

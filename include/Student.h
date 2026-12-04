@@ -115,7 +115,7 @@ class Student {
            m_school.empty();
   }
 
-  // rmove a test
+  // remove a test
   void removeTest(const std::string& tName, const DT::Date& d) {
     m_tests.erase(std::remove_if(m_tests.begin(), m_tests.end(),
                                  [&tName, &d](const test& t) {
@@ -123,6 +123,14 @@ class Student {
                                           (t.getDate() == d);
                                  }),
                   m_tests.end());
+  }
+
+  float calculateGPA() const {
+    float gradeSum{0.0f};
+    for (const auto& t : m_tests) {
+      gradeSum += t.getGrade();
+    }
+    return gradeSum / m_tests.size();
   }
   // spaceshipand equal-to  operstors overload so thatstudents
   // are sorted based on their class period and name
@@ -198,6 +206,13 @@ class Student {
     s.m_tests = j.value("tests", decltype(s.m_tests){});
   }
 };  // Student
+inline std::size_t maxNameSize(const std::span<Student> students) {
+  std::size_t maxN{0};
+  for (const auto& student : students) {
+    maxN = std::max(maxN, (student.getName().size()));
+  }
+  return maxN;
+}
 }  // namespace AA
 
 inline std::ostream& operator<<(std::ostream& os, const AA::Student& student) {

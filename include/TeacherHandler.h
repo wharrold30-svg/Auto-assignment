@@ -9,6 +9,7 @@
 
 #include "OpenTest.h"
 #include "RequestHandler.h"
+#include "Student.h"
 #include "Teacher.h"
 #include "Test.h"
 #include "sql/teacher.h"
@@ -320,20 +321,17 @@ class TeacherHandler final : public Handler {
     const std::string teacherId =
         requireField<std::string>(payload, "teacher_id");
 
-    std::vector<std::pair<std::string, unsigned int>> roster;
+    std::vector<Student> roster;
     if (!repo.loadTeacherRoster(teacherId, roster)) {
       return error("load_roster", "Failed to load teacher roster");
     }
 
-    nlohmann::json entries = nlohmann::json::array();
-    for (const auto& [studentId, classPeriod] : roster) {
-      entries.push_back(
-          {{"student_id", studentId}, {"class_period", classPeriod}});
-    }
-
-    nlohmann::json result = nlohmann::json::object();
-    result["teacher_id"] = teacherId;
-    result["roster"] = std::move(entries);
+    nlohmann::json result = {
+        {"status", "ok"},
+        {"data", "teacher"},
+        {"action", "get_roster"},
+        {"result", {{"teacher_id", teacherId}, {"roster", std::move(roster)}}}};
+    ;
     return ok("load_roster", std::move(result));
   }
 
@@ -366,16 +364,19 @@ class TeacherHandler final : public Handler {
     const unsigned int classPeriod =
         requireField<unsigned int>(payload, "class_period");
 
-    std::vector<std::string> studentIds;
-    if (!repo.loadRosterForPeriod(teacherId, classPeriod, studentIds)) {
+    std::vector<AA::Student> students;
+    if (!repo.loadRosterForPeriod(teacherId, classPeriod, students)) {
       return error("load_roster_for_period",
                    "Failed to load roster for class period");
     }
 
-    nlohmann::json result = nlohmann::json::object();
-    result["teacher_id"] = teacherId;
-    result["class_period"] = classPeriod;
-    result["student_ids"] = std::move(studentIds);
+    nlohmann::json result = {{"status", "ok"},
+                             {"data", "teacher"},
+                             {"action", "get_roster_for_period"},
+                             {"result",
+                              {{"teacher_id", teacherId},
+                               {"class_period", classPeriod},
+                               {"roster", std::move(students)}}}};
     return ok("load_roster_for_period", std::move(result));
   }
 

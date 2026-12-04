@@ -4,13 +4,16 @@
 #include <algorithm>
 #include <cctype>
 #include <expected>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 
 #include "Hash.h"
 #include "ServerClient.h"
+#include "Student.h"
 #include "Teacher.h"
 #include "nlohmann/json.hpp"
 
@@ -66,6 +69,45 @@ bool is_valid_0_to_10(const std::string& input, int& out_value) {
   }
 
   return false;
+}
+std::string convertJSONErrorToString(const nlohmann::json& jsonError) {
+  std::ostringstream ret;
+  ret << "Error: ";
+  ret << jsonError.value("message", "Unknown Error");
+  return ret.str();
+}
+void displayRoster(std::ostream& out, const nlohmann::json& rosterJson) {
+  auto roster{rosterJson.value("roster", std::vector<AA::Student>{})};
+  if (roster.empty()) {
+    out << "No students in this class\n";
+    return;
+  }
+  if (!rosterJson["result"].contains("class_period")) {
+    std::sort(roster.begin(), roster.end(),
+              [](const AA::Student& a, const AA::Student& b) {
+                if (a.getClassPeriod() != b.getClassPeriod()) {
+                  return a.getClassPeriod() < b.getClassPeriod();
+                }
+                // Tie-breaker by name
+                return a.getName() < b.getName();
+              });
+  }
+
+  std::size_t nameSize{AA::maxNameSize(roster)};
+  for (const auto& student : roster) {
+    out << std::setw(4) << student.getClassPeriod();
+    out << std::left << std::setw(nameSize) << student.getName() << " | ";
+    const auto studentTests{student.getTests()};
+    for (const auto& test : studentTests) {
+      out << " " << test.getTestName() << " : " << test.getGrade() << " | ";
+    }
+    out << " GPA: " << student.calculateGPA() << "\n";
+  }
+}
+void clearScreen(std::ostream& out) {
+  // \033[2J clears the visible screen
+  // \033[1;1H moves the cursor to row 1, column 1
+  out << "\033[2J\033[1;1H" << std::flush;
 }
 }  // namespace
 
@@ -143,13 +185,6 @@ AA::Cli::TeacherCli::authenticateTeacher(std::string_view teacherID,
   }
 }
 
-void AA::Cli::TeacherCli::printMenu() const {
-  m_out << "\n=== Teacher CLI ===\n"
-        << "1. Log in\n"
-        << "2. Exit\n"
-        << "Choice: ";
-}
-
 std::expected<AA::Teacher, nlohmann::json>
 AA::Cli::TeacherCli::handleLoginPrompt() {
   std::string teacherID;
@@ -164,8 +199,7 @@ AA::Cli::TeacherCli::handleLoginPrompt() {
 }
 
 void AA::Cli::TeacherCli::handlePrintRoster() {
-  m_out
-      << "\nPlease type in a class period or 0 for all for all class periods\n";
+  m_out << "\nPlease type in a class period or 0 for all class periods\n";
   std::string input;
   if (!std::getline(m_in, input)) {
     m_out << "Error processing input\n";
@@ -175,6 +209,42 @@ void AA::Cli::TeacherCli::handlePrintRoster() {
   if (!is_valid_0_to_10(input, num)) {
     m_out << "Invalid: must be an integer from 0 to 10.\n";
   }
+  std::string action;
+  if (num == 0) {
+    action = "get_roster";
+  } else {
+    action = "get_roster_for_period";
+  }
+  nlohmann::json payload = {
+      {"data", "teacher"},
+      {"action", action},
+      {"payload",
+       {{"teacher_id", m_teacher.getTeacherID()}, {"class_period", num}}}};
+
+  const auto rosterResult = m_client.sendRequest(payload);
+  if (!rosterResult.has_value()) {
+    m_out << convertJSONErrorToString(makeErrorJson(
+        "get_roster", transportErrorMessage(rosterResult.error())));
+    return;
+  }
+
+  const auto& rosterJson = *rosterResult;
+  if (rosterJson.value("status", "") != "ok" ||
+      !rosterJson.contains("result") || !rosterJson["result"].is_object()) {
+    const std::string msg =
+        rosterJson.value("message", "Failed to load roster");
+    m_out << convertJSONErrorToString(makeErrorJson("get_roster", msg));
+    return;
+  }
+  displayRoster(m_out, rosterJson);
+}
+
+void AA::Cli::TeacherCli::printMenu() const {
+  m_out << "\n=== Teacher CLI ===\n"
+        << "1. Log in\n"
+        << "2. Roster\n"
+        << "3. Exit\n"
+        << "Choice: ";
 }
 
 void AA::Cli::TeacherCli::run() {
@@ -185,6 +255,7 @@ void AA::Cli::TeacherCli::run() {
 
   std::string line;
   while (true) {
+    clearScreen(m_out);
     printMenu();
     if (!std::getline(m_in >> std::ws, line)) {
       break;
@@ -194,6 +265,7 @@ void AA::Cli::TeacherCli::run() {
         m_out << "You are already logged in\n";
         continue;
       }
+      clearScreen(m_out);
       const auto ret = handleLoginPrompt();
       if (!ret) {
         m_out << ret.error().value("message", "Login failed") << "\n";
@@ -202,6 +274,14 @@ void AA::Cli::TeacherCli::run() {
       m_teacher = *ret;
       m_out << "Log in successful\n";
     } else if (line == "2") {
+      if (!loggedIn()) {
+        m_out << "\nLog in requires!\n";
+        continue;
+      }
+      clearScreen(m_out);
+      handlePrintRoster();
+      continue;
+    } else if (line == "3") {
       m_client.disconnect();
       break;
     } else {
