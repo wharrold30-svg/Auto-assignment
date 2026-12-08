@@ -35,6 +35,12 @@ class Teacher {
   inline const std::string& getEmailAddr() const { return m_emailAddr; }
   inline const std::string getName() const { return m_lName + ", " + m_fName; }
   inline const School& getSchool() const { return m_school; }
+  inline std::string formatDisplayName() const {
+    if (m_fName.empty()) {
+      return m_lName;
+    }
+    return std::format("{}. {}", m_fName.front(), m_lName);
+  }
 
   // setters
   void setLName(std::string_view lName) { m_lName = lName; }
@@ -104,6 +110,19 @@ class Teacher {
     t.m_school = j.value("school", School{});
   }
 };  // Teacher
+
+inline std::size_t maxShortNameSize(
+    std::span<const Teacher> teachers) noexcept {
+  std::size_t maxN{0};
+  for (const auto& teacher : teachers) {
+    // If fName is present: 1 (initial) + 2 (". ") + lName.size()
+    const std::size_t len = teacher.getFName().empty()
+                                ? teacher.getLName().size()
+                                : teacher.getLName().size() + 3;
+    maxN = std::max(maxN, len);
+  }
+  return maxN;
+}
 }  // namespace AA
 
 #endif

@@ -5,6 +5,7 @@
 #include <iostream>
 #include <string_view>
 
+#include "OpenTest.h"
 #include "ServerClient.h"
 #include "Teacher.h"
 
@@ -152,6 +153,12 @@ class TeacherCli {
   void handlePrintTeacherOpenTests();
   void handlePrintGradebook();
   void handleCreateTest();
+  std::optional<std::vector<AA::Student>> promptAndFetchRoster();
+
+  void assignStudentsToOpenTest(int openTestId, bool allowMultiple);
+
+  void handleInsertSingleStudentIntoOpenTest();
+  void handleInsertMultipleStudentsIntoOpenTest();
   void handlePrintReport();
 
   Client::ServerClient& m_client;

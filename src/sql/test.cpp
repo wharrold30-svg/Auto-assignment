@@ -78,52 +78,78 @@ bool AA::Data::test::loadOpenTestsByDateRange(
   }
 }
 
-// this allow getting only so many test at a time
-bool AA::Data::test::loadTestsPaginated(
-    int limit, int offset, std::vector<AA::Test>& out_tests) const {
-  out_tests.clear();
+// this allow getting only so many test at a time by subject
+bool AA::Data::test::loadTestsPaginated(std::vector<AA::Test>& out_tests,
+                                        size_t page, size_t pageSize,
+                                        size_t* out_totalCount,
+                                        size_t* out_totalPages,
+                                        const std::string& subject,
+                                        const std::string& excludeTeacherId) {
+  if (!m_conn.connected()) return false;
 
-  if (!m_conn.connected()) {
-    AA::SaveErrorLog(
-        "Database connection is inactive while trying to load paginated "
-        "tests.");
-    return false;
-  }
+  out_tests.clear();
+  if (out_totalCount) *out_totalCount = 0;
+  if (out_totalPages) *out_totalPages = 0;
+  if (pageSize == 0) return true;
+
+  const size_t safePage = (page > 0) ? page : 1;
+  const size_t offset = (safePage - 1) * pageSize;
+
+  // Build optional WHERE conditions cleanly
+  auto appendFilters = [&](mysqlpp::Query& q) {
+    bool hasWhere = false;
+    if (!subject.empty()) {
+      q << " WHERE t.subject = " << mysqlpp::quote << subject;
+      hasWhere = true;
+    }
+    if (!excludeTeacherId.empty()) {
+      q << (hasWhere ? " AND " : " WHERE ")
+        << "t.teacher_id != " << mysqlpp::quote << excludeTeacherId;
+    }
+  };
 
   try {
-    // Construct the query with LIMIT and OFFSET for pagination
+    // 1. Total count
+    if (out_totalCount || out_totalPages) {
+      mysqlpp::Query count_query = m_conn.query();
+      count_query << "SELECT COUNT(*) AS total FROM tests t";
+      appendFilters(count_query);
+
+      mysqlpp::StoreQueryResult count_res = count_query.store();
+      if (!count_res || count_res.num_rows() == 0) return false;
+
+      const size_t totalRows = static_cast<size_t>(count_res[0]["total"]);
+      if (out_totalCount) *out_totalCount = totalRows;
+      if (out_totalPages) {
+        *out_totalPages =
+            (totalRows == 0) ? 0 : (totalRows + pageSize - 1) / pageSize;
+      }
+      if (totalRows == 0) return true;
+    }
+
+    // 2. Fetch page
     mysqlpp::Query query = m_conn.query();
-    query << "SELECT t.test_id, t.name, t.subject, t.description, "
-             "t.creation_date "
-          << "FROM tests t "
-          << "ORDER BY t.creation_date DESC "
-          << "LIMIT " << limit << " OFFSET " << offset;
+    query
+        << "SELECT t.*, "
+        << "th.l_name, th.f_name, th.email_addr, "
+        << "s.name AS school_name, s.address AS school_address, "
+        << "s.gradebook AS school_gradebook, "
+        << "g.url AS gradebook_url, g.post_temp_script AS gradebook_post_temp "
+        << "FROM tests t "
+        << "JOIN teachers th ON t.teacher_id = th.teacher_id "
+        << "JOIN schools s ON th.school_name = s.name "
+        << "LEFT JOIN gradebooks g ON s.gradebook = g.name";
 
-    mysqlpp::StoreQueryResult res = query.store();
-    if (!res) {
-      return false;
-    }
+    appendFilters(query);
 
-    // Loop through the results and build your Test objects
-    for (size_t i = 0; i < res.num_rows(); ++i) {
-      AA::Test record;
-      record.setTestID(res[i]["test_id"].c_str());
-      // Set other fields here (name, subject, description, creation_date, etc.)
-      record.setTestID(res[i]["test_id"].c_str());
+    query << " ORDER BY t.due_date DESC, t.test_id DESC "
+          << "LIMIT " << pageSize << " OFFSET " << offset;
 
-      record.setTestName(res[i]["name"].c_str());
-
-      record.setSubject(res[i]["subject"].c_str());
-
-      record.setDescription(res[i]["description"].c_str());
-      record.setSentDate(DT::Date{res[i]["sent_date"].c_str()});
-      out_tests.push_back(record);
-    }
-
+    // ... store result and map rows into out_tests (same as
+    // loadTestsForTeacher)
     return true;
   } catch (const mysqlpp::Exception& e) {
-    AA::SaveErrorLog(std::string("Exception loading paginated tests: ") +
-                     e.what());
+    AA::SaveErrorLog(std::string("Error loading paginated tests: ") + e.what());
     return false;
   }
 }

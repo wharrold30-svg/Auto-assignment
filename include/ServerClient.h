@@ -45,6 +45,11 @@ class ServerClient {
                                size_t pageSize,
                                PaginatedResponse<AA::OpenTest>& out_response);
 
+  bool loadPaginatedTests(size_t page, size_t pageSize,
+                          PaginatedResponse<AA::Test>& out_response,
+                          const std::string& subject = "",
+                          const std::string& excludeTeacherId = "");
+
  private:
   std::string m_host;
   std::uint16_t m_port;

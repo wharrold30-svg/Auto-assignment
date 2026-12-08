@@ -149,28 +149,29 @@ bool AA::Data::teacher::loadTestsForTeacher(const std::string& teacherId,
 
 bool AA::Data::teacher::assignOpenTestToMultipleStudents(
     const std::vector<std::string>& studentIds, int openTestId) {
+  if (studentIds.empty()) return true;
   if (!m_conn.connected()) return false;
 
-  mysqlpp::Transaction trans(m_conn);
-
   try {
-    for (const auto& studentId : studentIds) {
-      mysqlpp::Query query = m_conn.query();
-      query << "INSERT INTO student_open_test_log (student_id, open_test_id) "
-            << "VALUES (" << mysqlpp::quote << studentId << ", " << openTestId
-            << ") "
-            << "ON DUPLICATE KEY UPDATE "
-            << "open_test_id = VALUES(open_test_id)";
+    mysqlpp::Query query = m_conn.query();
+    query << "INSERT INTO student_open_test_log (student_id, open_test_id) "
+             "VALUES ";
 
-      if (!query.execute()) {
-        return false;  // Transaction automatically rolls back on scope exit if
-                       // not committed
-      }
+    for (std::size_t i = 0; i < studentIds.size(); ++i) {
+      if (i > 0) query << ", ";
+      query << "(" << mysqlpp::quote << studentIds[i] << ", " << openTestId
+            << ")";
     }
 
-    trans.commit();
-    return true;
+    query << " ON DUPLICATE KEY UPDATE open_test_id = VALUES(open_test_id)";
 
+    if (!query.execute()) {
+      AA::SaveErrorLog(std::string("Batch open test assignment failed: ") +
+                       query.error());
+      return false;
+    }
+
+    return true;
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Batch open test assignment failed: ") +
                      e.what());
@@ -266,88 +267,6 @@ bool AA::Data::teacher::loadOpenTestsForTeacher(
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Error loading open tests for teacher: ") +
                      e.what());
-    return false;
-  }
-}
-
-bool AA::Data::teacher::loadTeacherRoster(
-    const std::string& teacherId, std::vector<AA::Student>& out_roster) {
-  out_roster.clear();
-
-  if (!m_conn.connected() || teacherId.empty()) {
-    return false;
-  }
-
-  try {
-    mysqlpp::Query query = m_conn.query();
-    query << "SELECT r.student_id, "
-          << "       r.class_period AS roster_period, "
-          << "       s.email_addr, "
-          << "       s.l_name, "
-          << "       s.f_name, "
-          << "       s.school_name, "
-          << "       t.name AS test_name, "
-          << "       st.grade, "
-          << "       st.rcv_date "
-          << "FROM teacher_roster r "
-          << "INNER JOIN students s ON s.student_id = r.student_id "
-          << "LEFT JOIN student_tests st ON st.student_id = r.student_id "
-          << "LEFT JOIN tests t ON t.test_id = st.test_id "
-          << "WHERE r.teacher_id = " << mysqlpp::quote << teacherId << " "
-          << "ORDER BY r.class_period ASC, s.l_name ASC, s.f_name ASC, "
-          << "         r.student_id ASC, st.id ASC";
-
-    mysqlpp::StoreQueryResult res = query.store();
-    if (!res) {
-      return false;
-    }
-
-    std::unordered_map<std::string, size_t> indexByStudentId;
-    indexByStudentId.reserve(res.num_rows());
-
-    for (size_t i = 0; i < res.num_rows(); ++i) {
-      const mysqlpp::Row& row = res[i];
-      std::string studentId = row["student_id"].c_str();
-      std::size_t period = static_cast<std::size_t>(
-          static_cast<unsigned int>(row["roster_period"]));
-
-      auto [it, inserted] =
-          indexByStudentId.emplace(studentId, out_roster.size());
-      if (inserted) {
-        std::string email =
-            row["email_addr"].is_null() ? "" : row["email_addr"].c_str();
-        std::string lName =
-            row["l_name"].is_null() ? "" : row["l_name"].c_str();
-        std::string fName =
-            row["f_name"].is_null() ? "" : row["f_name"].c_str();
-        std::string schoolName =
-            row["school_name"].is_null() ? "" : row["school_name"].c_str();
-
-        AA::School school;
-        school.setName(
-            schoolName);  // Adjust if AA::School uses a different setter/ctor
-
-        AA::Student student(studentId, email, lName, fName, period, school);
-        out_roster.push_back(std::move(student));
-      }
-
-      if (!row["grade"].is_null()) {
-        std::string testName =
-            row["test_name"].is_null() ? "" : row["test_name"].c_str();
-        float grade = static_cast<float>(row["grade"]);
-        std::string rcvDateStr =
-            row["rcv_date"].is_null() ? "" : row["rcv_date"].c_str();
-
-        DT::Date rcvDate{rcvDateStr};
-        out_roster[it->second].addTest(testName, grade, rcvDate);
-      }
-    }
-
-    return true;
-  } catch (const mysqlpp::Exception& e) {
-    AA::SaveErrorLog(std::string("loadTeacherRosterWithGrades failed: ") +
-                     e.what());
-    out_roster.clear();
     return false;
   }
 }
@@ -569,8 +488,8 @@ bool AA::Data::teacher::loadTeacherByEmail(const std::string& email,
   }
 }
 
-bool AA::Data::teacher::loadRosterForPeriod(
-    const std::string& teacherId, unsigned int classPeriod,
+bool AA::Data::teacher::loadRosterHelper(
+    const std::string& teacherId, std::optional<unsigned int> classPeriod,
     std::vector<AA::Student>& out_roster) const {
   out_roster.clear();
 
@@ -593,22 +512,29 @@ bool AA::Data::teacher::loadRosterForPeriod(
           << "INNER JOIN students s ON s.student_id = r.student_id "
           << "LEFT JOIN student_tests st ON st.student_id = r.student_id "
           << "LEFT JOIN tests t ON t.test_id = st.test_id "
-          << "WHERE r.teacher_id = " << mysqlpp::quote << teacherId << " "
-          << "  AND r.class_period = " << classPeriod << " "
-          << "ORDER BY s.l_name ASC, s.f_name ASC, r.student_id ASC, st.id ASC";
+          << "                  AND t.teacher_id = " << mysqlpp::quote
+          << teacherId << " "
+          << "WHERE r.teacher_id = " << mysqlpp::quote << teacherId << " ";
+
+    if (classPeriod.has_value()) {
+      query << "  AND r.class_period = " << *classPeriod << " ";
+    }
+
+    query << "ORDER BY r.class_period ASC, s.l_name ASC, s.f_name ASC, "
+          << "         r.student_id ASC, st.id ASC";
 
     mysqlpp::StoreQueryResult res = query.store();
     if (!res) {
       return false;
     }
 
-    std::unordered_map<std::string, size_t> indexByStudentId;
+    std::unordered_map<std::string, std::size_t> indexByStudentId;
     indexByStudentId.reserve(res.num_rows());
 
-    for (size_t i = 0; i < res.num_rows(); ++i) {
+    for (std::size_t i = 0; i < res.num_rows(); ++i) {
       const mysqlpp::Row& row = res[i];
       std::string studentId = row["student_id"].c_str();
-      std::size_t period = static_cast<std::size_t>(
+      const auto period = static_cast<std::size_t>(
           static_cast<unsigned int>(row["roster_period"]));
 
       auto [it, inserted] =
@@ -626,27 +552,36 @@ bool AA::Data::teacher::loadRosterForPeriod(
         AA::School school;
         school.setName(schoolName);
 
-        AA::Student student(studentId, email, lName, fName, period, school);
-        out_roster.push_back(std::move(student));
+        out_roster.emplace_back(studentId, email, lName, fName, period, school);
       }
 
-      if (!row["grade"].is_null()) {
-        std::string testName =
-            row["test_name"].is_null() ? "" : row["test_name"].c_str();
-        float grade = static_cast<float>(row["grade"]);
+      // Check !test_name.is_null() so tests belonging to other teachers are
+      // skipped
+      if (!row["grade"].is_null() && !row["test_name"].is_null()) {
+        std::string testName = row["test_name"].c_str();
+        const float grade = static_cast<float>(row["grade"]);
         std::string rcvDateStr =
             row["rcv_date"].is_null() ? "" : row["rcv_date"].c_str();
 
-        DT::Date rcvDate{rcvDateStr};
-        out_roster[it->second].addTest(testName, grade, rcvDate);
+        out_roster[it->second].addTest(testName, grade, DT::Date{rcvDateStr});
       }
     }
 
     return true;
   } catch (const mysqlpp::Exception& e) {
-    AA::SaveErrorLog(std::string("loadRosterForPeriodWithGrades failed: ") +
-                     e.what());
+    AA::SaveErrorLog(std::string("loadRosterHelper failed: ") + e.what());
     out_roster.clear();
     return false;
   }
+}
+
+bool AA::Data::teacher::loadTeacherRoster(
+    const std::string& teacherId, std::vector<AA::Student>& out_roster) const {
+  return loadRosterHelper(teacherId, std::nullopt, out_roster);
+}
+
+bool AA::Data::teacher::loadRosterForPeriod(
+    const std::string& teacherId, unsigned int classPeriod,
+    std::vector<AA::Student>& out_roster) const {
+  return loadRosterHelper(teacherId, classPeriod, out_roster);
 }

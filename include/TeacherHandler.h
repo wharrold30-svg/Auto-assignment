@@ -283,14 +283,27 @@ class TeacherHandler final : public Handler {
     const std::string teacherId =
         requireField<std::string>(payload, "teacher_id");
 
+    // Extract optional pagination fields with safe defaults
+    const size_t page = payload.value("page", size_t{1});
+    const size_t pageSize = payload.value("page_size", size_t{10});
+
+    size_t totalTests = 0;
+    size_t totalPages = 0;
     std::vector<AA::OpenTest> openTests;
-    if (!repo.loadOpenTestsForTeacher(teacherId, openTests)) {
+
+    if (!repo.loadOpenTestsForTeacher(teacherId, openTests, page, pageSize,
+                                      &totalTests, &totalPages)) {
       return error("load_open_tests", "Failed to load open tests for teacher");
     }
 
     nlohmann::json result = nlohmann::json::object();
     result["teacher_id"] = teacherId;
     result["open_tests"] = openTests;
+    result["page"] = (page > 0) ? page : 1;
+    result["page_size"] = pageSize;
+    result["total_tests"] = totalTests;
+    result["total_pages"] = totalPages;
+
     return ok("load_open_tests", std::move(result));
   }
 
@@ -339,13 +352,30 @@ class TeacherHandler final : public Handler {
       return error("load_roster", "Failed to load teacher roster");
     }
 
-    nlohmann::json result = {
-        {"status", "ok"},
-        {"data", "teacher"},
-        {"action", "get_roster"},
-        {"result", {{"teacher_id", teacherId}, {"roster", std::move(roster)}}}};
-    ;
+    nlohmann::json result = nlohmann::json::object();
+    result["teacher_id"] = teacherId;
+    result["roster"] = std::move(roster);
     return ok("load_roster", std::move(result));
+  }
+
+  nlohmann::json handleLoadRosterForPeriod(
+      AA::Data::teacher& repo, const nlohmann::json& payload) const {
+    const std::string teacherId =
+        requireField<std::string>(payload, "teacher_id");
+    const unsigned int classPeriod =
+        requireField<unsigned int>(payload, "class_period");
+
+    std::vector<AA::Student> students;
+    if (!repo.loadRosterForPeriod(teacherId, classPeriod, students)) {
+      return error("load_roster_for_period",
+                   "Failed to load roster for class period");
+    }
+
+    nlohmann::json result = nlohmann::json::object();
+    result["teacher_id"] = teacherId;
+    result["class_period"] = classPeriod;
+    result["roster"] = std::move(students);
+    return ok("load_roster_for_period", std::move(result));
   }
 
   nlohmann::json handleSaveRoster(AA::Data::teacher& repo,
@@ -368,29 +398,6 @@ class TeacherHandler final : public Handler {
     result["teacher_id"] = teacherId;
     result["roster"] = std::move(entries);
     return ok("save_roster", std::move(result));
-  }
-
-  nlohmann::json handleLoadRosterForPeriod(
-      AA::Data::teacher& repo, const nlohmann::json& payload) const {
-    const std::string teacherId =
-        requireField<std::string>(payload, "teacher_id");
-    const unsigned int classPeriod =
-        requireField<unsigned int>(payload, "class_period");
-
-    std::vector<AA::Student> students;
-    if (!repo.loadRosterForPeriod(teacherId, classPeriod, students)) {
-      return error("load_roster_for_period",
-                   "Failed to load roster for class period");
-    }
-
-    nlohmann::json result = {{"status", "ok"},
-                             {"data", "teacher"},
-                             {"action", "get_roster_for_period"},
-                             {"result",
-                              {{"teacher_id", teacherId},
-                               {"class_period", classPeriod},
-                               {"roster", std::move(students)}}}};
-    return ok("load_roster_for_period", std::move(result));
   }
 
   nlohmann::json handleEnrollStudent(AA::Data::teacher& repo,

@@ -80,17 +80,26 @@ class Student {
         m_school{school} {}
 
   // getters
-  const std::string& getStudentID() const { return m_studentID; }
+  inline const std::string& getStudentID() const { return m_studentID; }
 
-  const std::string& getEmailAddr() const { return m_emailAddr; }
-  const std::string& getLName() const { return m_lName; }
-  const std::string& getFName() const { return m_fName; }
-  const std::string getName() const {
+  inline const std::string& getEmailAddr() const { return m_emailAddr; }
+  inline const std::string& getLName() const { return m_lName; }
+  inline const std::string& getFName() const { return m_fName; }
+
+  inline std::string getName() const {
     return std::format("{} {}", getLName(), getFName());
   }
-  std::size_t getClassPeriod() const { return m_classPeriod; }
-  const School& getSchool() const { return m_school; }
-  const std::vector<test>& getTests() const { return m_tests; }
+
+  inline std::string formatDisplayName() const {
+    if (m_fName.empty()) {
+      return m_lName;
+    }
+    return std::format("{}. {}", m_fName.front(), m_lName);
+  }
+
+  inline std::size_t getClassPeriod() const { return m_classPeriod; }
+  inline const School& getSchool() const { return m_school; }
+  inline const std::vector<test>& getTests() const { return m_tests; }
 
   // setters
   void setStudentID(std::string_view ID) { m_studentID = ID; }
@@ -126,6 +135,9 @@ class Student {
   }
 
   float calculateGPA() const {
+    if (m_tests.empty()) {
+      return 0.0f;
+    }
     float gradeSum{0.0f};
     for (const auto& t : m_tests) {
       gradeSum += t.getGrade();
@@ -135,10 +147,10 @@ class Student {
   // spaceshipand equal-to  operstors overload so thatstudents
   // are sorted based on their class period and name
   std::strong_ordering operator<=>(const Student& rhs) const {
-    if (const auto order = (m_classPeriod <=> rhs.m_classPeriod); order != 0) {
-      return order;
-    }
-    return getName() <=> rhs.getName();
+    if (auto cmp = m_classPeriod <=> rhs.m_classPeriod; cmp != 0) return cmp;
+    if (auto cmp = m_lName <=> rhs.m_lName; cmp != 0) return cmp;
+    if (auto cmp = m_fName <=> rhs.m_fName; cmp != 0) return cmp;
+    return m_studentID <=> rhs.m_studentID;
   }
   bool operator==(const Student& rhs) const {
     return m_classPeriod == rhs.m_classPeriod && m_studentID == rhs.m_studentID;
@@ -206,10 +218,21 @@ class Student {
     s.m_tests = j.value("tests", decltype(s.m_tests){});
   }
 };  // Student
-inline std::size_t maxNameSize(const std::span<Student> students) {
+inline std::size_t maxNameSize(
+    const std::span<const Student> students) noexcept {
   std::size_t maxN{0};
-  for (const auto& student : students) {
-    maxN = std::max(maxN, (student.getName().size()));
+  for (const auto& s : students) {
+    maxN = std::max(maxN, s.getLName().size() + s.getFName().size() + 1);
+  }
+  return maxN;
+}
+inline std::size_t maxDisplayNameSize(
+    const std::span<const Student> students) noexcept {
+  std::size_t maxN{0};
+  for (const auto& s : students) {
+    const std::size_t len =
+        s.getFName().empty() ? s.getLName().size() : s.getLName().size() + 3;
+    maxN = std::max(maxN, len);
   }
   return maxN;
 }

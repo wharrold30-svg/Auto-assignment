@@ -224,25 +224,36 @@ class TestHandler final : public Handler {
 
   nlohmann::json handleLoadPaginated(AA::Data::test& repo,
                                      const nlohmann::json& payload) const {
-    const int limit = requireField<int>(payload, "limit");
-    const int offset =
-        payload.contains("offset") && !payload["offset"].is_null()
-            ? requireField<int>(payload, "offset")
-            : 0;
+    const size_t page = payload.value("page", size_t{1});
+    const size_t pageSize = payload.value("page_size", size_t{10});
+    const std::string subject = payload.value("subject", std::string{});
+    const std::string excludeTeacherId =
+        payload.value("exclude_teacher_id", std::string{});
 
-    if (limit <= 0 || limit > kMaxPageSize || offset < 0) {
+    if (page == 0 || pageSize == 0 ||
+        pageSize > static_cast<size_t>(kMaxPageSize)) {
       return error("load_paginated", "Invalid pagination bounds");
     }
 
+    size_t totalTests = 0;
+    size_t totalPages = 0;
     std::vector<AA::Test> tests;
-    if (!repo.loadTestsPaginated(limit, offset, tests)) {
+
+    if (!repo.loadTestsPaginated(tests, page, pageSize, &totalTests,
+                                 &totalPages, subject, excludeTeacherId)) {
       return error("load_paginated", "Failed to load paginated tests");
     }
 
     nlohmann::json result = nlohmann::json::object();
-    result["limit"] = limit;
-    result["offset"] = offset;
     result["tests"] = tests;
+    result["page"] = page;
+    result["page_size"] = pageSize;
+    result["total_tests"] = totalTests;
+    result["total_pages"] = totalPages;
+    if (!subject.empty()) {
+      result["subject"] = subject;
+    }
+
     return ok("load_paginated", std::move(result));
   }
 

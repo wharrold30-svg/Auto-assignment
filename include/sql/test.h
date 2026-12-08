@@ -30,8 +30,12 @@ class test : public DataBase<test, AA::Test> {
                                 const DT::Date& endDate,
                                 std::vector<AA::OpenTest>& out_tests) const;
 
-  bool loadTestsPaginated(int limit, int offset,
-                          std::vector<AA::Test>& out_tests) const;
+  bool loadTestsPaginated(std::vector<AA::Test>& out_tests, size_t page = 1,
+                          size_t pageSize = 10,
+                          size_t* out_totalCount = nullptr,
+                          size_t* out_totalPages = nullptr,
+                          const std::string& subject = "",
+                          const std::string& excludeTeacherId = "");
 
   bool saveTestQuestions(const std::string& testId, const TestVec& questions);
 

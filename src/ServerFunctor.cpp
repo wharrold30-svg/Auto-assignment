@@ -1,22 +1,88 @@
 #include "ServerFunctor.h"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
+#include <condition_variable>
 #include <cstring>
 #include <format>
 #include <iostream>
+#include <mutex>
 #include <queue>
+#include <stop_token>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 
 #include "Log.h"
+
+namespace {
+
+// RAII guard for the non-blocking self-pipe used to interrupt select()
+// whenever the worker thread finishes processing a request.
+class WakeupPipe {
+ private:
+  int m_fds[2]{-1, -1};
+
+ public:
+  WakeupPipe() {
+    if (pipe(m_fds) < 0) {
+      throw Connection::NetworkError{std::string("pipe() failed: ") +
+                                     std::strerror(errno)};
+    }
+    for (int fd : m_fds) {
+      if (fd < 0 || fd >= FD_SETSIZE) {
+        closeAll();
+        throw Connection::NetworkError{
+            "Wakeup pipe descriptor out of FD_SETSIZE range"};
+      }
+      const int flags = fcntl(fd, F_GETFL, 0);
+      if (flags >= 0) {
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+      }
+    }
+  }
+
+  ~WakeupPipe() { closeAll(); }
+
+  WakeupPipe(const WakeupPipe&) = delete;
+  WakeupPipe& operator=(const WakeupPipe&) = delete;
+
+  int readFd() const noexcept { return m_fds[0]; }
+
+  void notify() const noexcept {
+    constexpr char kByte = 1;
+    [[maybe_unused]] const ssize_t res = ::write(m_fds[1], &kByte, 1);
+  }
+
+  void drain() const noexcept {
+    char buf[64];
+    while (::read(m_fds[0], buf, sizeof(buf)) > 0) {
+    }
+  }
+
+ private:
+  void closeAll() noexcept {
+    if (m_fds[0] >= 0) {
+      ::close(m_fds[0]);
+    }
+    if (m_fds[1] >= 0) {
+      ::close(m_fds[1]);
+    }
+    m_fds[0] = -1;
+    m_fds[1] = -1;
+  }
+};
+
+}  // namespace
 
 AA::ServerFunctor::ServerFunctor(
     unsigned short port, std::string_view serverName,
@@ -37,10 +103,66 @@ AA::ServerFunctor::ServerFunctor(
 }
 
 void AA::ServerFunctor::operator()() {
+  WakeupPipe wakeupPipe;
+
+  // Thread-safe queues bridging the select() reactor thread and worker thread
+  std::mutex inMtx;
+  std::condition_variable_any inCv;
+  std::queue<Connection::ConnectContainer> workQueue;
+
+  std::mutex outMtx;
+  std::queue<Connection::ConnectContainer> completedQueue;
+
+  // Dedicated C++23 worker thread (auto-requests stop & joins on scope exit)
+  std::jthread worker([this, &wakeupPipe, &inMtx, &inCv, &workQueue, &outMtx,
+                       &completedQueue](std::stop_token stoken) {
+    while (!stoken.stop_requested()) {
+      Connection::ConnectContainer current;
+
+      {
+        std::unique_lock lock(inMtx);
+        inCv.wait(lock, stoken, [&workQueue] { return !workQueue.empty(); });
+        if (stoken.stop_requested() && workQueue.empty()) {
+          return;
+        }
+        current = std::move(workQueue.front());
+        workQueue.pop();
+      }
+
+      ConnectPtr conn = current.getConn();
+      if (!conn || !conn->isOpen()) {
+        continue;
+      }
+
+      try {
+        m_process(current);
+      } catch (const std::exception& e) {
+        AA::SaveErrorLog(std::string("Worker m_process exception: ") +
+                         e.what());
+        continue;
+      } catch (...) {
+        AA::SaveErrorLog("Unknown exception in worker m_process");
+        continue;
+      }
+
+      if (m_writeNeeded && conn->isOpen()) {
+        {
+          std::scoped_lock outLock(outMtx);
+          completedQueue.push(std::move(current));
+        }
+        wakeupPipe.notify();
+      }
+    }
+  });
+
   std::unordered_map<ConnectPtr, std::queue<std::string>> pendingWrites;
+  sockaddr_in clientAddr{};
+  socklen_t addrLen{sizeof(clientAddr)};
+  constexpr int kKeepAliveOn{1};
+  constexpr int kKeepIdleSec{300};
 
   auto hasPendingWrite = [&pendingWrites](const ConnectPtr& conn) -> bool {
-    auto it = pendingWrites.find(conn);
+    const auto it = pendingWrites.find(conn);
     return it != pendingWrites.end() && !it->second.empty();
   };
 
@@ -51,17 +173,31 @@ void AA::ServerFunctor::operator()() {
     pendingWrites[conn].push(std::move(data));
   };
 
-  auto dropConnection = [this, &pendingWrites](const ConnectPtr& conn) {
-    if (!conn) {
-      return;
+  auto dropConnection = [&pendingWrites,
+                         this](std::vector<ConnectPtr>::iterator it)
+      -> std::vector<ConnectPtr>::iterator {
+    if (*it) {
+      (*it)->closeSocket();
+      pendingWrites.erase(*it);
     }
-    conn->closeSocket();
-    pendingWrites.erase(conn);
-
-    std::erase(m_connectVec, conn);
+    return m_connectVec.erase(it);
   };
 
   while (true) {
+    // 0. Drain completed responses from worker thread into pendingWrites
+    {
+      std::queue<Connection::ConnectContainer> readyResponses;
+      {
+        std::scoped_lock outLock(outMtx);
+        readyResponses.swap(completedQueue);
+      }
+      while (!readyResponses.empty()) {
+        auto& item = readyResponses.front();
+        queueWrite(item.getConn(), item.getBuffer());
+        readyResponses.pop();
+      }
+    }
+
     fd_set readSet;
     fd_set writeSet;
     FD_ZERO(&readSet);
@@ -73,14 +209,15 @@ void AA::ServerFunctor::operator()() {
           "Listening socket descriptor out of FD_SETSIZE range"};
     }
 
+    const int pipeReadFd = wakeupPipe.readFd();
     FD_SET(listenFd, &readSet);
-    m_maxFd = listenFd;
+    FD_SET(pipeReadFd, &readSet);
+    m_maxFd = std::max(listenFd, pipeReadFd);
 
     for (auto it = m_connectVec.begin(); it != m_connectVec.end();) {
       const ConnectPtr& conn = *it;
       if (!conn || !conn->isOpen()) {
-        pendingWrites.erase(conn);
-        it = m_connectVec.erase(it);
+        it = dropConnection(it);
         continue;
       }
 
@@ -88,16 +225,13 @@ void AA::ServerFunctor::operator()() {
       if (fd < 0 || fd >= FD_SETSIZE) {
         AA::SaveErrorLog(std::format(
             "Client fd {} out of FD_SETSIZE range; closing connection", fd));
-        conn->closeSocket();
-        pendingWrites.erase(conn);
-        it = m_connectVec.erase(it);
+        it = dropConnection(it);
         continue;
       }
 
       FD_SET(fd, &readSet);
-      if (fd > m_maxFd) {
-        m_maxFd = fd;
-      }
+      m_maxFd = std::max(m_maxFd, fd);
+
       if (hasPendingWrite(conn)) {
         FD_SET(fd, &writeSet);
       }
@@ -114,11 +248,16 @@ void AA::ServerFunctor::operator()() {
       continue;
     }
 
-    // 1. Accept new connections
+    // Drain wake-up pipe if triggered by the worker thread
+    if (FD_ISSET(pipeReadFd, &readSet)) {
+      wakeupPipe.drain();
+    }
+
+    // 1. Accept new incoming client connections
     if (FD_ISSET(listenFd, &readSet)) {
-      m_addrLen = sizeof(m_clientAddr);
-      const int clientFd = accept(
-          listenFd, reinterpret_cast<sockaddr*>(&m_clientAddr), &m_addrLen);
+      addrLen = sizeof(clientAddr);
+      const int clientFd =
+          accept(listenFd, reinterpret_cast<sockaddr*>(&clientAddr), &addrLen);
 
       if (clientFd >= 0) {
         if (clientFd >= FD_SETSIZE) {
@@ -131,8 +270,7 @@ void AA::ServerFunctor::operator()() {
           bool sockOptOk = true;
 
           if (setsockopt(workerConn->getSocket(), SOL_SOCKET, SO_KEEPALIVE,
-                         reinterpret_cast<const char*>(&m_opt1),
-                         sizeof(int)) < 0) {
+                         &kKeepAliveOn, sizeof(int)) < 0) {
             AA::SaveErrorLog(std::string("SO_KEEPALIVE failed: ") +
                              std::strerror(errno));
             sockOptOk = false;
@@ -140,8 +278,7 @@ void AA::ServerFunctor::operator()() {
 
           if (sockOptOk &&
               setsockopt(workerConn->getSocket(), IPPROTO_TCP, TCP_KEEPIDLE,
-                         reinterpret_cast<const char*>(&m_opt2),
-                         sizeof(int)) < 0) {
+                         &kKeepIdleSec, sizeof(int)) < 0) {
             AA::SaveErrorLog(std::string("TCP_KEEPIDLE failed: ") +
                              std::strerror(errno));
             sockOptOk = false;
@@ -150,7 +287,7 @@ void AA::ServerFunctor::operator()() {
           if (!sockOptOk) {
             workerConn->closeSocket();
           } else {
-            workerConn->setAddr(inet_ntoa(m_clientAddr.sin_addr));
+            workerConn->setAddr(inet_ntoa(clientAddr.sin_addr));
             m_connectVec.push_back(std::move(workerConn));
           }
         }
@@ -160,45 +297,36 @@ void AA::ServerFunctor::operator()() {
       }
     }
 
-    // 2. Read phase -> enqueue incoming messages
+    // 2. Read phase -> read frames and enqueue onto worker thread
+    bool enqueuedWork = false;
     for (auto it = m_connectVec.begin(); it != m_connectVec.end();) {
       ConnectPtr conn = *it;
       if (!conn || !conn->isOpen()) {
-        pendingWrites.erase(conn);
-        it = m_connectVec.erase(it);
+        it = dropConnection(it);
         continue;
       }
 
       const int fd = conn->getSocket();
       if (FD_ISSET(fd, &readSet)) {
-        m_buffer = conn->rx();
-        if (!m_buffer || m_buffer.value() == "exit") {
-          conn->closeSocket();
-          pendingWrites.erase(conn);
-          it = m_connectVec.erase(it);
+        auto buffer = conn->rx();
+        if (!buffer || *buffer == "exit") {
+          it = dropConnection(it);
           continue;
         }
-        m_processQueue.emplace(std::move(*m_buffer), conn);
+        {
+          std::scoped_lock inLock(inMtx);
+          workQueue.emplace(*buffer, std::move(conn));
+        }
+        enqueuedWork = true;
       }
       ++it;
     }
 
-    // 3. Process queue -> run request processor and queue outbound frames
-    while (!m_processQueue.empty()) {
-      Connection::ConnectContainer& current = m_processQueue.front();
-      ConnectPtr conn = current.getConn();
-
-      if (conn && conn->isOpen()) {
-        m_process(current);
-        if (m_writeNeeded) {
-          queueWrite(conn, current.getBuffer());
-        }
-      }
-
-      m_processQueue.pop();
+    if (enqueuedWork) {
+      inCv.notify_one();
     }
 
-    // 4. Write phase -> send one queued message per ready socket per tick
+    // 3. Write phase -> flush one queued message per writable socket per tick
     for (auto it = m_connectVec.begin(); it != m_connectVec.end();) {
       const ConnectPtr& conn = *it;
       const int fd = conn ? conn->getSocket() : -1;
@@ -207,20 +335,14 @@ void AA::ServerFunctor::operator()() {
           AA::SaveErrorLog(std::format(
               "Client fd {} out of FD_SETSIZE range; closing connection", fd));
         }
-        if (conn) {
-          conn->closeSocket();
-        }
-        pendingWrites.erase(conn);
-        it = m_connectVec.erase(it);
+        it = dropConnection(it);
         continue;
       }
 
       if (FD_ISSET(fd, &writeSet) && hasPendingWrite(conn)) {
         auto& q = pendingWrites[conn];
         if (!conn->sx(q.front())) {
-          conn->closeSocket();
-          pendingWrites.erase(conn);
-          it = m_connectVec.erase(it);
+          it = dropConnection(it);
           continue;
         }
         q.pop();

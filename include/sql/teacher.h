@@ -16,6 +16,11 @@
 namespace AA {
 namespace Data {
 class teacher : public DataBase<teacher, AA::Teacher> {
+ private:
+  bool loadRosterHelper(const std::string& teacherId,
+                        std::optional<unsigned int> classPeriod,
+                        std::vector<AA::Student>& out_roster) const;
+
  public:
   teacher(mysqlpp::Connection& conn) : DataBase<teacher, AA::Teacher>{conn} {}
   teacher(const teacher&) = delete;
@@ -50,7 +55,11 @@ class teacher : public DataBase<teacher, AA::Teacher> {
       const std::vector<std::string>& studentIds, int openTestId);
 
   bool loadTeacherRoster(const std::string& teacherId,
-                         std::vector<Student>& out_roster);
+                         std::vector<Student>& out_roster) const;
+
+  bool loadRosterForPeriod(const std::string& teacherId,
+                           unsigned int classPeriod,
+                           std::vector<Student>& out_studentIds) const;
 
   bool saveTeacherRoster(
       const std::string& teacherId,
@@ -67,10 +76,6 @@ class teacher : public DataBase<teacher, AA::Teacher> {
 
   bool loadTeacherByEmail(const std::string& email,
                           AA::Teacher& out_teacher) const;
-
-  bool loadRosterForPeriod(const std::string& teacherId,
-                           unsigned int classPeriod,
-                           std::vector<Student>& out_studentIds) const;
 
 };  // teacher
 }  // namespace Data

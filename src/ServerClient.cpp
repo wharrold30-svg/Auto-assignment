@@ -100,3 +100,36 @@ bool AA::Client::ServerClient::loadOpenTestsForTeacher(
 
   return true;
 }
+
+// In ServerClient.cpp
+bool AA::Client::ServerClient::loadPaginatedTests(
+    size_t page, size_t pageSize, PaginatedResponse<AA::Test>& out_response,
+    const std::string& subject, const std::string& excludeTeacherId) {
+  nlohmann::json payload = {{"page", page}, {"page_size", pageSize}};
+  if (!subject.empty()) {
+    payload["subject"] = subject;
+  }
+  if (!excludeTeacherId.empty()) {
+    payload["exclude_teacher_id"] = excludeTeacherId;
+  }
+
+  nlohmann::json request = {
+      {"data", "test"}, {"action", "load_paginated"}, {"payload", payload}};
+
+  auto res = sendRequest(request);
+  if (!res) return false;
+
+  nlohmann::json response = res.value();
+  if (response.value("status", "") != "ok") return false;
+
+  const auto& data =
+      response.contains("payload") ? response["payload"] : response["result"];
+
+  out_response.tests = data.value("tests", std::vector<AA::Test>{});
+  out_response.page = data.value("page", size_t{1});
+  out_response.pageSize = data.value("page_size", pageSize);
+  out_response.totalItems = data.value("total_tests", size_t{0});
+  out_response.totalPages = data.value("total_pages", size_t{0});
+
+  return true;
+}

@@ -161,22 +161,25 @@ class ConnectContainer {
   std::shared_ptr<Connection> m_conn;
 
  public:
-  ConnectContainer(std::string_view buffer,
-                   const std::shared_ptr<Connection>& conn)
-      : m_buffer{buffer}, m_conn{conn} {}
+  ConnectContainer(std::string buffer,
+                   std::shared_ptr<Connection> conn) noexcept
+      : m_buffer{std::move(buffer)}, m_conn{std::move(conn)} {}
   ConnectContainer() = default;
 
   const std::string& getBuffer() const noexcept { return m_buffer; }
+  std::string takeBuffer() noexcept { return std::move(m_buffer); }
   const std::shared_ptr<Connection>& getConn() const noexcept { return m_conn; }
 
-  void setBuffer(std::string_view str) { m_buffer = str; }
-  void setConn(const std::shared_ptr<Connection>& conn) { m_conn = conn; }
+  void setBuffer(std::string str) noexcept { m_buffer = std::move(str); }
+  void setConn(std::shared_ptr<Connection> conn) noexcept {
+    m_conn = std::move(conn);
+  }
 
   void clear() noexcept {
     m_buffer.clear();
     m_conn.reset();
   }
-};  // ConnectContainer
+};
 
 }  // namespace Connection
 
