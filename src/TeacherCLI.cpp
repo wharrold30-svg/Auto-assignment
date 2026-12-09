@@ -5,6 +5,8 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cstddef>
+#include <exception>
 #include <expected>
 #include <format>
 #include <iostream>
@@ -384,6 +386,137 @@ void displayGradebook(std::ostream& out, std::istream& in,
   }
 }
 
+void clearScreen(std::ostream& out) {
+  // \033[2J clears the visible screen
+  // \033[1;1H moves the cursor to row 1, column 1
+  out << "\033[2J\033[1;1H" << std::flush;
+}
+
+template <typename T, typename FetchFn, typename PrintFn, typename SelectFn>
+void runPaginatedMenu(const std::string& title, const std::string& emptyMessage,
+                      const std::string& selectLabel, FetchFn fetchPage,
+                      PrintFn printItem, SelectFn onSelect, std::ostream& out,
+                      std::istream& in) {
+  size_t currentPage = 1;
+  const size_t pageSize = 5;
+
+  while (true) {
+    AA::Client::PaginatedResponse<T> pageData;
+
+    // 1. Fetch current page from server
+    if (!fetchPage(currentPage, pageSize, pageData)) {
+      out << "\n[Error] Failed to load " << title << " from server.\n";
+      return;
+    }
+
+    if (pageData.totalItems == 0) {
+      out << "\n" << emptyMessage << "\n";
+      return;
+    }
+    if (pageData.tests.empty()) {
+      out << "\nNo tests at this time\n";
+      return;
+    }
+
+    // Clamp page if items were deleted on the server while browsing
+    if (currentPage > pageData.totalPages) {
+      currentPage = pageData.totalPages;
+      continue;
+    }
+
+    // 2. Render current page
+    out << "\n========================================\n";
+    out << " " << title << " (Page " << pageData.page << " of "
+        << pageData.totalPages << " | Total: " << pageData.totalItems << ")\n";
+    out << "========================================\n";
+
+    for (size_t i = 0; i < pageData.tests.size(); ++i) {
+      out << (i + 1) << ". ";
+      printItem(pageData.tests[i]);
+      out << "\n";
+    }
+
+    // 3. Render navigation controls
+    out << "\nOptions: ";
+    if (currentPage > 1) out << "[P]revious  ";
+    if (currentPage < pageData.totalPages) out << "[N]ext  ";
+    if (pageData.totalPages > 1) out << "[S]elect Page  ";
+    out << "[1-" << pageData.tests.size() << "] " << selectLabel
+        << "  [Q]uit\n> ";
+
+    std::string input;
+    if (!std::getline(in, input)) {
+      break;  // Exit cleanly on EOF
+    }
+    if (input.empty()) continue;
+
+    char cmd =
+        static_cast<char>(std::tolower(static_cast<unsigned char>(input[0])));
+
+    if (cmd == 'n') {
+      if (currentPage < pageData.totalPages) {
+        ++currentPage;
+        // Only clear the screen if page actually changes
+        clearScreen(out);
+      } else {
+        out << "Already on the last page.\n";
+      }
+    } else if (cmd == 'p') {
+      if (currentPage > 1) {
+        --currentPage;
+        // Only clear the screen if page actually changes
+        clearScreen(out);
+      } else {
+        out << "Already on the first page.\n";
+      }
+    } else if (cmd == 's') {
+      if (pageData.totalPages <= 1) {
+        out << "Only 1 page is available.\n";
+        continue;
+      }
+
+      out << "Enter page number (1-" << pageData.totalPages << "): ";
+      std::string pageInput;
+      if (!std::getline(in, pageInput)) {
+        break;
+      }
+
+      try {
+        size_t targetPage = std::stoul(pageInput);
+        if (targetPage >= 1 && targetPage <= pageData.totalPages) {
+          if (targetPage != currentPage) {
+            currentPage = targetPage;
+            clearScreen(out);
+          }
+
+        } else {
+          out << "Page must be between 1 and " << pageData.totalPages << ".\n";
+        }
+      } catch (const std::exception&) {
+        out << "Invalid page number.\n";
+      }
+    } else if (cmd == 'q') {
+      break;
+    } else {
+      try {
+        std::size_t idx;
+        std::size_t selection = std::stoul(input, &idx);
+        if (selection >= 1 && selection <= pageData.tests.size() &&
+            idx == input.size()) {
+          const T& selectedItem = pageData.tests[selection - 1];
+          // Only clear the screen if a valid item number was selected
+          clearScreen(out);
+          onSelect(selectedItem);
+        } else {
+          out << "Please enter a number between 1 and " << pageData.tests.size()
+              << ".\n";
+        }
+      } catch (const std::exception&) {
+        out << "Unrecognized command.\n";
+      }
+    }
+  }
+}
 }  // namespace
 
 std::expected<AA::Teacher, nlohmann::json>
@@ -564,7 +697,26 @@ void AA::Cli::TeacherCli::handlePrintTeacherTests() {
       // 3. Handle selection (screen is already cleared right before this runs)
       [this](const AA::Test& selectedTest) {
         printSelectedTest(m_out, selectedTest);
-      });
+      },
+      m_out, m_in);
+}
+
+void AA::Cli::TeacherCli::closeSelectedTest(const AA::OpenTest& openTest) {
+  m_out << "Are you sure you want to close Open Test #" << openTest.getID()
+        << " (" << openTest.getTestID() << ") early? [y/N]: ";
+
+  std::string confirm;
+  if (!std::getline(m_in, confirm) || confirm.empty() ||
+      std::tolower(static_cast<unsigned char>(confirm[0])) != 'y') {
+    m_out << "Action cancelled.\n";
+    return;
+  }
+
+  if (m_client.closeOpenTest(openTest.getID(), m_teacher.getTeacherID())) {
+    m_out << "Open Test #" << openTest.getID() << " has been closed.\n";
+  } else {
+    m_out << "[Error] Failed to close Open Test #" << openTest.getID() << ".\n";
+  }
 }
 
 void AA::Cli::TeacherCli::handlePrintTeacherOpenTests() {
@@ -585,7 +737,32 @@ void AA::Cli::TeacherCli::handlePrintTeacherOpenTests() {
       // 3. Handle selection (screen is already cleared right before this runs)
       [this](const AA::OpenTest& selectedOpenTest) {
         printSelectedOpenTest(m_out, selectedOpenTest);
-      });
+
+        m_out << "\nWhat would you like to do?\n"
+              << "  1. Add a single student\n"
+              << "  2. Add multiple students\n"
+              << "  3. Close test early\n"
+              << "  0. Back to open tests list\n"
+              << "> ";
+
+        std::string choice;
+        if (!std::getline(m_in, choice) || choice.empty()) {
+          return;
+        }
+
+        if (choice == "1") {
+          assignStudentsToOpenTest(selectedOpenTest.getID(), false);
+        } else if (choice == "2") {
+          assignStudentsToOpenTest(selectedOpenTest.getID(), true);
+        } else if (choice == "3") {
+          closeSelectedTest(selectedOpenTest);
+        } else if (choice == "0") {
+          return;
+        } else {
+          m_out << "Invalid choice.\n";
+        }
+      },
+      m_out, m_in);
 }
 
 void AA::Cli::TeacherCli::promptAssignStudentsAfterOpen(int openTestId) {
@@ -709,7 +886,8 @@ void AA::Cli::TeacherCli::handlePrintOtherTests() {
       [this](const AA::Test& selectedTest) {
         printSelectedTest(m_out, selectedTest);
         openExistingTestForClass(selectedTest);
-      });
+      },
+      m_out, m_in);
 }
 
 void AA::Cli::TeacherCli::assignStudentsToOpenTest(int openTestId,
@@ -815,7 +993,8 @@ void AA::Cli::TeacherCli::handleInsertSingleStudentIntoOpenTest() {
       [this](const AA::OpenTest& selectedOpenTest) {
         assignStudentsToOpenTest(selectedOpenTest.getID(),
                                  /*allowMultiple=*/false);
-      });
+      },
+      m_out, m_in);
 }
 
 void AA::Cli::TeacherCli::handleInsertMultipleStudentsIntoOpenTest() {
@@ -834,7 +1013,8 @@ void AA::Cli::TeacherCli::handleInsertMultipleStudentsIntoOpenTest() {
       [this](const AA::OpenTest& selectedOpenTest) {
         assignStudentsToOpenTest(selectedOpenTest.getID(),
                                  /*allowMultiple=*/true);
-      });
+      },
+      m_out, m_in);
 }
 
 void AA::Cli::TeacherCli::handleCreateTest() {
@@ -954,6 +1134,13 @@ void AA::Cli::TeacherCli::handlePrintGradebook() {
   displayGradebook(m_out, m_in, *roster);
 }
 
+void AA::Cli::TeacherCli::handleLogout() {
+  m_out << "\nLogging out " << m_teacher.getName() << "...\n";
+  m_teacher = Teacher{};
+  clearScreen(m_out);
+  m_out << "You have been logged out.\n";
+}
+
 void AA::Cli::TeacherCli::printMenu() const {
   m_out << "\n=== Teacher CLI ===\n"
         << "1. Log in\n"
@@ -965,7 +1152,8 @@ void AA::Cli::TeacherCli::printMenu() const {
         << "7. Create Test\n"
         << "8. Assign Single Student to Open Test\n"
         << "9. Assign Multiple Students to Open Test\n"
-        << "10. Exit\n"
+        << "10. Log out\n"
+        << "11. Exit\n"
         << "Choice: ";
 }
 
@@ -991,7 +1179,7 @@ void AA::Cli::TeacherCli::run() {
 
   std::string line;
   while (true) {
-    clearScreen();
+    clearScreen(m_out);
     printMenu();
     // Use std::getline without >> std::ws so leftover newlines don't affect
     // later prompts
@@ -1005,14 +1193,14 @@ void AA::Cli::TeacherCli::run() {
         pauseForEnter();
         continue;
       }
-      clearScreen();
+      clearScreen(m_out);
       const auto ret = handleLoginPrompt();
       if (!ret) {
         m_out << ret.error().value("message", "Login failed") << "\n";
         pauseForEnter();
         continue;
       }
-      m_teacher = *ret;
+      m_teacher = std::move(*ret);
       m_out << "Log in successful\n";
       pauseForEnter();
     } else if (line == "2") {
@@ -1020,7 +1208,7 @@ void AA::Cli::TeacherCli::run() {
         pauseForEnter();
         continue;
       }
-      clearScreen();
+      clearScreen(m_out);
       handlePrintRoster();
       pauseForEnter();
     } else if (line == "3") {
@@ -1028,7 +1216,7 @@ void AA::Cli::TeacherCli::run() {
         pauseForEnter();
         continue;
       }
-      clearScreen();
+      clearScreen(m_out);
       handlePrintGradebook();
       pauseForEnter();
     } else if (line == "4") {
@@ -1036,28 +1224,28 @@ void AA::Cli::TeacherCli::run() {
         pauseForEnter();
         continue;
       }
-      clearScreen();
+      clearScreen(m_out);
       handlePrintTeacherTests();
     } else if (line == "5") {
       if (!ensureLoggedIn()) {
         pauseForEnter();
         continue;
       }
-      clearScreen();
+      clearScreen(m_out);
       handlePrintTeacherOpenTests();
     } else if (line == "6") {
       if (!ensureLoggedIn()) {
         pauseForEnter();
         continue;
       }
-      clearScreen();
+      clearScreen(m_out);
       handlePrintOtherTests();
     } else if (line == "7") {
       if (!ensureLoggedIn()) {
         pauseForEnter();
         continue;
       }
-      clearScreen();
+      clearScreen(m_out);
       handleCreateTest();
       pauseForEnter();
     } else if (line == "8") {
@@ -1065,7 +1253,7 @@ void AA::Cli::TeacherCli::run() {
         pauseForEnter();
         continue;
       }
-      clearScreen();
+      clearScreen(m_out);
       handleInsertSingleStudentIntoOpenTest();
       pauseForEnter();
     } else if (line == "9") {
@@ -1073,10 +1261,19 @@ void AA::Cli::TeacherCli::run() {
         pauseForEnter();
         continue;
       }
-      clearScreen();
+      clearScreen(m_out);
       handleInsertMultipleStudentsIntoOpenTest();
       pauseForEnter();
     } else if (line == "10") {
+      if (!ensureLoggedIn()) {
+        m_out << "\nNo teacher is currently logged in.\n";
+        pauseForEnter();
+        continue;
+      }
+
+      handleLogout();
+      pauseForEnter();
+    } else if (line == "11") {
       m_client.disconnect();
       break;
     } else {

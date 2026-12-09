@@ -61,6 +61,9 @@ class TeacherHandler final : public Handler {
         action == "open_tests") {
       return handleLoadOpenTests(repo, payload);
     }
+    if (action == "close_open_test") {
+      return handleCloseOpenTest(repo, payload);
+    }
     if (action == "assign_open_test") {
       return handleAssignOpenTest(repo, payload);
     }
@@ -305,6 +308,20 @@ class TeacherHandler final : public Handler {
     result["total_pages"] = totalPages;
 
     return ok("load_open_tests", std::move(result));
+  }
+
+  nlohmann::json handleCloseOpenTest(AA::Data::teacher& repo,
+                                     const nlohmann::json& payload) const {
+    const int openTestId = requireField<int>(payload, "open_test_id");
+    const std::string teacherId = payload.value("teacher_id", std::string{});
+
+    if (!repo.closeOpenTest(openTestId, teacherId)) {
+      return error("close_open_test",
+                   "Failed to close open test (not found or unauthorized)");
+    }
+
+    return ok("close_open_test",
+              {{"open_test_id", openTestId}, {"deleted", true}});
   }
 
   nlohmann::json handleAssignOpenTest(AA::Data::teacher& repo,

@@ -101,7 +101,26 @@ bool AA::Client::ServerClient::loadOpenTestsForTeacher(
   return true;
 }
 
-// In ServerClient.cpp
+bool AA::Client::ServerClient::closeOpenTest(int openTestId,
+                                             const std::string& teacherId) {
+  nlohmann::json payload = {{"open_test_id", openTestId}};
+  if (!teacherId.empty()) {
+    payload["teacher_id"] = teacherId;
+  }
+
+  nlohmann::json request = {{"data", "teacher"},
+                            {"action", "close_open_test"},
+                            {"payload", std::move(payload)}};
+
+  auto res = sendRequest(request);
+  if (!res) {
+    return false;
+  }
+
+  const nlohmann::json& response = res.value();
+  return response.value("status", "") == "ok";
+}
+
 bool AA::Client::ServerClient::loadPaginatedTests(
     size_t page, size_t pageSize, PaginatedResponse<AA::Test>& out_response,
     const std::string& subject, const std::string& excludeTeacherId) {

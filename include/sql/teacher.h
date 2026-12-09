@@ -49,6 +49,8 @@ class teacher : public DataBase<teacher, AA::Teacher> {
                                size_t* out_totalCount = nullptr,
                                size_t* out_totalPages = nullptr);
 
+  bool closeOpenTest(int openTestId, const std::string& teacherId = "");
+
   bool assignOpenTestToStudent(const std::string& studentId, int openTestId);
 
   bool assignOpenTestToMultipleStudents(

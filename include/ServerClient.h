@@ -50,6 +50,8 @@ class ServerClient {
                           const std::string& subject = "",
                           const std::string& excludeTeacherId = "");
 
+  bool closeOpenTest(int openTestId, const std::string& teacherId = "");
+
  private:
   std::string m_host;
   std::uint16_t m_port;

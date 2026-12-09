@@ -270,6 +270,38 @@ bool AA::Data::teacher::loadOpenTestsForTeacher(
   }
 }
 
+bool AA::Data::teacher::closeOpenTest(int openTestId,
+                                      const std::string& teacherId) {
+  if (!m_conn.connected()) {
+    AA::SaveErrorLog(
+        "Database connection is inactive while trying to close an open test.");
+    return false;
+  }
+
+  try {
+    mysqlpp::Query query = m_conn.query();
+    query << "DELETE FROM open_tests "
+          << "WHERE id = " << openTestId;
+
+    if (!teacherId.empty()) {
+      query << " AND teacher_id = " << mysqlpp::quote << teacherId;
+    }
+
+    mysqlpp::SimpleResult res = query.execute();
+    if (!res) {
+      AA::SaveErrorLog("Failed to execute closeOpenTest query: " +
+                       std::string(query.error()));
+      return false;
+    }
+
+    return res.rows() > 0;
+  } catch (const mysqlpp::Exception& e) {
+    AA::SaveErrorLog(std::string("MySQL++ exception in closeOpenTest: ") +
+                     e.what());
+    return false;
+  }
+}
+
 bool AA::Data::teacher::saveTeacherRoster(
     const std::string& teacherId,
     const std::vector<std::pair<std::string, unsigned int>>&
