@@ -1,3 +1,4 @@
+// src/sql/test.cpp
 #include "sql/test.h"
 
 #include <mysql++/mysql++.h>
@@ -7,7 +8,61 @@
 #include "Log.h"
 #include "OpenTest.h"
 
-bool AA::Data::test::saveOpenTest(const AA::OpenTest& openTest) {
+namespace {
+
+AA::Test mapJoinedRowToTest(const mysqlpp::Row& row) {
+  AA::Gradebook gradebook;
+  if (!row["school_gradebook"].is_null()) {
+    gradebook.setName(row["school_gradebook"].c_str());
+  }
+  if (!row["gradebook_url"].is_null()) {
+    gradebook.setURL(row["gradebook_url"].c_str());
+  }
+  if (!row["gradebook_post_temp"].is_null()) {
+    gradebook.setPostTemp(row["gradebook_post_temp"].c_str());
+  }
+
+  AA::School school(row["school_name"].c_str(), row["school_address"].c_str(),
+                    gradebook);
+
+  AA::Teacher teacher(row["teacher_id"].c_str(), row["l_name"].c_str(),
+                      row["f_name"].c_str(), row["email_addr"].c_str(), school);
+
+  SSQLS::tests test_row;
+  test_row.test_id = row["test_id"].c_str();
+  test_row.name = row["name"].c_str();
+  test_row.teacher_id = row["teacher_id"].c_str();
+  test_row.creation_date = row["creation_date"].c_str();
+  test_row.subject = row["subject"].c_str();
+  test_row.description = row["description"].c_str();
+  test_row.level = row["level"];
+
+  AA::Test loaded = AA::Test::fromSSQLS(test_row, teacher);
+  loaded.setID(test_row.test_id);
+  return loaded;
+}
+
+bool insertTestQuestions(mysqlpp::Connection& conn, const std::string& testId,
+                         const AA::TestVec& questions) {
+  for (const auto& qa : questions) {
+    auto row = qa.toSSQLS();
+    row.test_id = testId;
+
+    mysqlpp::Query query = conn.query();
+    query.insert(row);
+
+    if (!query.execute()) {
+      AA::SaveErrorLog(std::string("Failed inserting test question: ") +
+                       query.error());
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+bool AA::Data::test::saveOpenTest(AA::OpenTest& openTest) {
   if (!m_conn.connected()) return false;
 
   try {
@@ -20,12 +75,14 @@ bool AA::Data::test::saveOpenTest(const AA::OpenTest& openTest) {
           << openTest.getDueDate().toStringSql() << ", "
           << openTest.getDuration() << ")";
 
-    if (!query.execute()) {
+    const mysqlpp::SimpleResult res = query.execute();
+    if (!res) {
       AA::SaveErrorLog(std::string("Failed to save open test: ") +
                        query.error());
       return false;
     }
 
+    openTest.setID(static_cast<int>(res.insert_id()));
     return true;
 
   } catch (const mysqlpp::Exception& e) {
@@ -43,7 +100,6 @@ bool AA::Data::test::loadOpenTestsByDateRange(
   try {
     mysqlpp::Query query = m_conn.query();
 
-    // Construct the query using BETWEEN with safely quoted DT::Date strings
     query
         << "SELECT id, test_id, teacher_id, creation_date, due_date, duration "
         << "FROM open_tests "
@@ -56,7 +112,6 @@ bool AA::Data::test::loadOpenTestsByDateRange(
       return false;
     }
 
-    // Map the result rows back into your OpenTestRecord structs
     for (size_t i = 0; i < res.num_rows(); ++i) {
       AA::OpenTest record;
       record.setID(res[i]["id"]);
@@ -66,7 +121,7 @@ bool AA::Data::test::loadOpenTestsByDateRange(
       record.setDueDate(DT::Date(res[i]["due_date"].c_str()));
       record.setDuration(res[i]["duration"]);
 
-      out_tests.push_back(record);
+      out_tests.push_back(std::move(record));
     }
 
     return true;
@@ -78,7 +133,6 @@ bool AA::Data::test::loadOpenTestsByDateRange(
   }
 }
 
-// this allow getting only so many test at a time by subject
 bool AA::Data::test::loadTestsPaginated(std::vector<AA::Test>& out_tests,
                                         size_t page, size_t pageSize,
                                         size_t* out_totalCount,
@@ -95,7 +149,6 @@ bool AA::Data::test::loadTestsPaginated(std::vector<AA::Test>& out_tests,
   const size_t safePage = (page > 0) ? page : 1;
   const size_t offset = (safePage - 1) * pageSize;
 
-  // Build optional WHERE conditions cleanly
   auto appendFilters = [&](mysqlpp::Query& q) {
     bool hasWhere = false;
     if (!subject.empty()) {
@@ -142,39 +195,33 @@ bool AA::Data::test::loadTestsPaginated(std::vector<AA::Test>& out_tests,
 
     appendFilters(query);
 
-    query << " ORDER BY t.due_date DESC, t.test_id DESC "
+    query << " ORDER BY t.creation_date DESC, t.test_id DESC "
           << "LIMIT " << pageSize << " OFFSET " << offset;
 
-    // ... store result and map rows into out_tests (same as
-    // loadTestsForTeacher)
+    mysqlpp::StoreQueryResult res = query.store();
+    if (!res) {
+      return false;
+    }
+
+    out_tests.reserve(res.num_rows());
+    for (size_t i = 0; i < res.num_rows(); ++i) {
+      AA::Test loaded = mapJoinedRowToTest(res[i]);
+
+      AA::TestVec questions;
+      if (!loadTestQuestions(loaded.getTestID(), questions)) {
+        return false;
+      }
+      loaded.setTest(std::move(questions));
+
+      out_tests.push_back(std::move(loaded));
+    }
+
     return true;
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Error loading paginated tests: ") + e.what());
     return false;
   }
 }
-
-namespace {
-
-bool insertTestQuestions(mysqlpp::Connection& conn, const std::string& testId,
-                         const AA::TestVec& questions) {
-  for (const auto& qa : questions) {
-    auto row = qa.toSSQLS();
-    row.test_id = testId;
-
-    mysqlpp::Query query = conn.query();
-    query.insert(row);
-
-    if (!query.execute()) {
-      AA::SaveErrorLog(std::string("Failed inserting test question: ") +
-                       query.error());
-      return false;
-    }
-  }
-  return true;
-}
-
-}  // namespace
 
 bool AA::Data::test::saveTestWithQuestions(const AA::Test& test) {
   if (!m_conn.connected() || test.getTestID().empty()) {
@@ -224,9 +271,7 @@ bool AA::Data::test::loadTestQuestions(const std::string& testId,
 
     out_questions.reserve(rows.size());
     for (const auto& row : rows) {
-      AA::QandA qa;
-      qa.fromSSQLS(row);
-      out_questions.push_back(std::move(qa));
+      out_questions.push_back(AA::QandA::fromSSQLS(row));
     }
 
     return true;
@@ -276,55 +321,21 @@ bool AA::Data::test::loadTestWithQuestions(const std::string& testId,
           << "s.name AS school_name, s.address AS school_address, "
           << "s.gradebook AS school_gradebook, "
           << "g.url AS gradebook_url, g.post_temp_script AS "
-             "gradebook_post_temp "  // <-- Added
+             "gradebook_post_temp "
           << "FROM tests t "
           << "JOIN teachers th ON t.teacher_id = th.teacher_id "
           << "JOIN schools s ON th.school_name = s.name "
-          << "LEFT JOIN gradebooks g ON s.gradebook = g.name "  // <-- Added
+          << "LEFT JOIN gradebooks g ON s.gradebook = g.name "
           << "WHERE t.test_id = " << mysqlpp::quote << testId << " LIMIT 1";
-
     mysqlpp::StoreQueryResult res = query.store();
     if (!res || res.num_rows() == 0) {
       return false;
     }
-
-    // <-- Added Gradebook construction
-    AA::Gradebook gradebook;
-    gradebook.setName(res[0]["school_gradebook"].c_str());
-    if (!res[0]["gradebook_url"].is_null()) {
-      gradebook.setURL(res[0]["gradebook_url"].c_str());
-    }
-    if (!res[0]["gradebook_post_temp"].is_null()) {
-      gradebook.setPostTemp(res[0]["gradebook_post_temp"].c_str());
-    }
-
-    // <-- Changed 3rd argument from res[0]["school_gradebook"].c_str() to
-    // gradebook
-    AA::School school(res[0]["school_name"].c_str(),
-                      res[0]["school_address"].c_str(), gradebook);
-
-    AA::Teacher teacher(res[0]["teacher_id"].c_str(), res[0]["l_name"].c_str(),
-                        res[0]["f_name"].c_str(), res[0]["email_addr"].c_str(),
-                        school);
-
-    SSQLS::tests test_row;
-    test_row.test_id = res[0]["test_id"].c_str();
-    test_row.name = res[0]["name"].c_str();
-    test_row.teacher_id = res[0]["teacher_id"].c_str();
-    test_row.sent_date = res[0]["sent_date"].c_str();
-    test_row.due_date = res[0]["due_date"].c_str();
-    test_row.subject = res[0]["subject"].c_str();
-    test_row.description = res[0]["description"].c_str();
-    test_row.level = res[0]["level"];
-
-    AA::Test loaded = AA::Test::fromSSQLS(test_row, teacher);
-    loaded.setID(test_row.test_id);
-
+    AA::Test loaded = mapJoinedRowToTest(res[0]);
     AA::TestVec questions;
     if (!loadTestQuestions(testId, questions)) {
       return false;
     }
-
     loaded.setTest(std::move(questions));
     out_test = std::move(loaded);
     return true;
@@ -334,13 +345,11 @@ bool AA::Data::test::loadTestWithQuestions(const std::string& testId,
     return false;
   }
 }
-
 bool AA::Data::test::saveTestQuestions(const std::string& testId,
                                        const TestVec& questions) {
   if (!m_conn.connected() || testId.empty()) {
     return false;
   }
-
   mysqlpp::Transaction trans(m_conn);
   try {
     mysqlpp::Query delQuery = m_conn.query();
@@ -352,11 +361,9 @@ bool AA::Data::test::saveTestQuestions(const std::string& testId,
           delQuery.error());
       return false;
     }
-
     if (!insertTestQuestions(m_conn, testId, questions)) {
       return false;
     }
-
     trans.commit();
     return true;
   } catch (const mysqlpp::Exception& e) {

@@ -7,12 +7,15 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <queue>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "Date.h"
+#include "OpenTest.h"
 #include "Report.h"
 #include "Test.h"
 // #include "gmail.h" // Uncomment if using Gmail tool headers
@@ -79,7 +82,7 @@ class CallbackThreadPool {
 // ============================================================================
 struct TimerEvent {
   std::chrono::system_clock::time_point trigger_time;
-  std::string test_id;
+  int open_test_id;
 
   bool operator>(const TimerEvent& other) const {
     return trigger_time > other.trigger_time;
@@ -91,11 +94,16 @@ struct TimerEvent {
 // ============================================================================
 class TimerManager {
  private:
+  struct ScheduledEntry {
+    AA::OpenTest open_test;
+    AA::Test test;
+  };
+
   std::priority_queue<TimerEvent, std::vector<TimerEvent>,
                       std::greater<TimerEvent>>
       m_eventQueue;
 
-  std::map<std::string, AA::Test> m_testStorage;
+  std::map<int, ScheduledEntry> m_openTestStorage;
   std::mutex mtx;
   std::condition_variable cv;
   bool m_running = true;
@@ -106,16 +114,18 @@ class TimerManager {
   CallbackThreadPool m_callbackPool;
 
   std::function<std::chrono::system_clock::time_point()> m_currentTimeFunc;
-  std::function<void(const std::string& test_id, AA::Test& test)>
+  std::function<void(const AA::OpenTest& open_test, AA::Test& test)>
       m_signalCallback;
 
  public:
   TimerManager(
       std::function<std::chrono::system_clock::time_point()> clock_func =
           []() { return std::chrono::system_clock::now(); },
-      std::function<void(const std::string&, AA::Test&)> on_signal =
-          [](const std::string& id, AA::Test& test) {
-            std::cout << ">>> [DUE DATE REACHED] Test ID: " << id << " ("
+      std::function<void(const AA::OpenTest&, AA::Test&)> on_signal =
+          [](const AA::OpenTest& open_test, AA::Test& test) {
+            std::cout << ">>> [DUE DATE REACHED] OpenTest ID: "
+                      << open_test.getID()
+                      << " | Test ID: " << open_test.getTestID() << " ("
                       << test.getTestName()
                       << ") expired! Processing reports asynchronously...\n";
 
@@ -185,22 +195,24 @@ class TimerManager {
     cv.notify_one();
   }
 
-  // Add an AA::Test object directly into storage and queue its due date timer
-  void scheduleTest(const AA::Test& test) {
-    std::string test_id = test.getTestID();
-    DT::Date due_date = test.getDueDate();
+  // Schedule an AA::OpenTest (which owns sentDate and dueDate) alongside its
+  // AA::Test template
+  void scheduleTest(const AA::OpenTest& open_test, const AA::Test& test) {
+    int open_test_id = open_test.getID();
+    DT::Date due_date = open_test.getDueDate();
     auto target_time = due_date.toTimePoint();
 
     {
       std::lock_guard<std::mutex> lock(mtx);
-      m_testStorage[test_id] = test;
+      m_openTestStorage[open_test_id] = ScheduledEntry{open_test, test};
 
       bool is_sooner =
           m_eventQueue.empty() || target_time < m_eventQueue.top().trigger_time;
 
-      m_eventQueue.push({target_time, test_id});
-      std::cout << "[Scheduled] Test \"" << test.getTestName()
-                << "\" (ID: " << test_id << ") added.\n";
+      m_eventQueue.push({target_time, open_test_id});
+      std::cout << "[Scheduled] OpenTest ID: " << open_test_id << " for Test \""
+                << test.getTestName()
+                << "\" (Test ID: " << open_test.getTestID() << ") added.\n";
 
       if (is_sooner) {
         std::cout << "-> [RESET] New soonest test due date detected! Resetting "
@@ -210,12 +222,22 @@ class TimerManager {
     }
   }
 
-  // Optional: Retrieve a test from storage by its ID
-  std::optional<AA::Test> getTest(const std::string& test_id) {
+  // Optional: Retrieve an OpenTest from storage by its openTestId
+  std::optional<AA::OpenTest> getOpenTest(int open_test_id) {
     std::lock_guard<std::mutex> lock(mtx);
-    auto it = m_testStorage.find(test_id);
-    if (it != m_testStorage.end()) {
-      return it->second;
+    auto it = m_openTestStorage.find(open_test_id);
+    if (it != m_openTestStorage.end()) {
+      return it->second.open_test;
+    }
+    return std::nullopt;
+  }
+
+  // Optional: Retrieve the associated Test from storage by its openTestId
+  std::optional<AA::Test> getTest(int open_test_id) {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = m_openTestStorage.find(open_test_id);
+    if (it != m_openTestStorage.end()) {
+      return it->second.test;
     }
     return std::nullopt;
   }
@@ -239,10 +261,11 @@ class TimerManager {
         // Due date reached! Pop it from queue immediately
         m_eventQueue.pop();
 
-        auto test_it = m_testStorage.find(next_event.test_id);
-        if (test_it != m_testStorage.end()) {
-          AA::Test triggered_test = test_it->second;
-          std::string tid = next_event.test_id;
+        auto entry_it = m_openTestStorage.find(next_event.open_test_id);
+        if (entry_it != m_openTestStorage.end()) {
+          AA::OpenTest triggered_open_test = entry_it->second.open_test;
+          AA::Test triggered_test = entry_it->second.test;
+          m_openTestStorage.erase(entry_it);
 
           // Unlock the timer queue mutex before dispatching work
           lock.unlock();
@@ -250,9 +273,10 @@ class TimerManager {
           // SCALABILITY WIN: Hand the heavy lifting (grading, reports, emails)
           // off to the reusable thread pool instead of blocking or spawning raw
           // threads.
-          m_callbackPool.enqueue([this, tid, triggered_test]() mutable {
-            m_signalCallback(tid, triggered_test);
-          });
+          m_callbackPool.enqueue(
+              [this, triggered_open_test, triggered_test]() mutable {
+                m_signalCallback(triggered_open_test, triggered_test);
+              });
         }
       } else {
         cv.wait_until(lock, next_event.trigger_time);

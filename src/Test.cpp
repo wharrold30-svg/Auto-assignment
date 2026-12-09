@@ -224,8 +224,7 @@ std::ostream& operator<<(std::ostream& os, const AA::Test& test) {
     return os;
   }
 
-  os << "Given on: " << test.getSentDate() << "\n";
-  os << "Due date: " << test.getDueDate() << "\n";
+  os << "Created on: " << test.getCreationDate() << "\n";
 
   const auto& students{foundStudents.value()};
   const std::size_t fieldWidth{AA::maxNameLength(students)};

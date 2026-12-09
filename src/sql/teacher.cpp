@@ -78,7 +78,7 @@ bool AA::Data::teacher::loadTestsForTeacher(const std::string& teacherId,
         << "JOIN schools s ON th.school_name = s.name "
         << "LEFT JOIN gradebooks g ON s.gradebook = g.name "
         << "WHERE t.teacher_id = " << mysqlpp::quote << teacherId
-        << " ORDER BY t.due_date DESC, t.test_id DESC"
+        << " ORDER BY t.creation_date DESC, t.test_id DESC"
         << " LIMIT " << pageSize << " OFFSET " << offset;
 
     mysqlpp::StoreQueryResult res = query.store();
@@ -110,8 +110,7 @@ bool AA::Data::teacher::loadTestsForTeacher(const std::string& teacherId,
       test_row.test_id = res[i]["test_id"].c_str();
       test_row.name = res[i]["name"].c_str();
       test_row.teacher_id = res[i]["teacher_id"].c_str();
-      test_row.sent_date = res[i]["sent_date"].c_str();
-      test_row.due_date = res[i]["due_date"].c_str();
+      test_row.creation_date = res[i]["creation_date"].c_str();
       test_row.subject = res[i]["subject"].c_str();
       test_row.description = res[i]["description"].c_str();
       test_row.level = res[i]["level"];
@@ -236,7 +235,7 @@ bool AA::Data::teacher::loadOpenTestsForTeacher(
              "duration, status "
           << "FROM open_tests "
           << "WHERE teacher_id = " << mysqlpp::quote << teacherId
-          << " ORDER BY due_date ASC, id ASC"
+          << " ORDER BY creation_date ASC, id ASC"
           << " LIMIT " << pageSize << " OFFSET " << offset;
 
     mysqlpp::StoreQueryResult res = query.store();

@@ -302,13 +302,14 @@ class TestHandler final : public Handler {
 
   nlohmann::json handleSaveOpenTest(AA::Data::test& repo,
                                     const nlohmann::json& payload) const {
-    const AA::OpenTest openTest = extractOpenTest(payload);
+    AA::OpenTest openTest = extractOpenTest(payload);
     if (!repo.saveOpenTest(openTest)) {
       return error("save_open_test", "Failed to save open test");
     }
 
     nlohmann::json result = nlohmann::json::object();
     result["open_test"] = openTest;
+    result["open_test_id"] = openTest.getID();
     return ok("save_open_test", std::move(result));
   }
 

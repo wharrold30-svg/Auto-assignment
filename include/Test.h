@@ -233,8 +233,7 @@ class Test {
   };  // studentExt
   std::string m_name;
   Teacher m_teacher;
-  DT::Date m_sentDate;
-  DT::Date m_dueDate;
+  DT::Date m_creationDate{DT::getCurrentTimeLT()};
   TestVec m_test;
   std::string m_subject;
   std::string m_testID;
@@ -268,8 +267,7 @@ class Test {
   const std::string& getSubject() const { return m_subject; }
   const std::string& getDescription() const { return m_description; }
 
-  const DT::Date& getSentDate() const { return m_sentDate; }
-  const DT::Date& getDueDate() const { return m_dueDate; }
+  const DT::Date& getCreationDate() const { return m_creationDate; }
 
   std::vector<std::string> getStudentTest(
       const std::shared_ptr<Student>& student) const;
@@ -289,8 +287,7 @@ class Test {
       const std::shared_ptr<Student>& student) const;
   const std::string& getTestID() const { return m_testID; }
   // setters
-  void setDueDate(const DT::Date& date) { m_dueDate = date; }
-  void setSentDate(const DT::Date& date) { m_sentDate = date; }
+  void setCreationDate(const DT::Date& date) { m_creationDate = date; }
   void setTestName(std::string_view name) { m_name = name; }
   void setTeacher(const Teacher& teacher) { m_teacher = teacher; }
   void setID(std::string_view id) { m_testID = id; }
@@ -331,7 +328,7 @@ class Test {
   // are sorted by due dates
   // (earliest due date first)
   std::strong_ordering operator<=>(const Test& rhs) const {
-    return rhs.m_dueDate <=> m_dueDate;
+    return rhs.m_creationDate <=> m_creationDate;
   }
   bool operator==(const Test& rhs) const {
     return m_name == rhs.m_name && m_level == rhs.m_level &&
@@ -343,10 +340,8 @@ class Test {
     SSQLS::tests row;
     row.test_id = m_testID;
     row.name = m_name;
-    row.teacher_id =
-        m_teacher.getTeacherID();  // Extract foreign key from Teacher object
-    row.sent_date = m_sentDate.toStringSql();
-    row.due_date = m_dueDate.toStringSql();
+    row.teacher_id = m_teacher.getTeacherID();
+    row.creation_date = m_creationDate.toStringSql();
     row.subject = m_subject;
     row.description = m_description;
     row.level = static_cast<unsigned int>(m_level);
@@ -355,14 +350,13 @@ class Test {
 
   static Test fromSSQLS(const SSQLS::tests& row, const Teacher& teacher) {
     Test test;
+    test.setTestID(row.test_id);
     test.setTestName(row.name);
     test.setTeacher(teacher);
-    test.setSentDate(DT::Date(row.sent_date));
-    test.setDueDate(DT::Date(row.due_date));
+    test.setCreationDate(DT::Date(row.creation_date));
     test.setSubject(row.subject);
     test.setDescription(row.description);
     test.setLevel(static_cast<std::size_t>(row.level));
-    // Note: test_id and questions/students are populated via repository joins
     return test;
   }
 
@@ -377,10 +371,10 @@ class Test {
 
   // 1. Serialize: Test -> JSON
   friend void to_json(nlohmann::json& j, const Test& t) {
-    j = nlohmann::json{{"name", t.m_name},
+    j = nlohmann::json{{"testID", t.m_testID},
+                       {"name", t.m_name},
                        {"teacher", t.m_teacher},
-                       {"dueDate", t.m_dueDate},
-                       {"sentDate", t.m_sentDate},
+                       {"creationDate", t.m_creationDate},
                        {"test", t.m_test},
                        {"students", t.m_students},
                        {"description", t.m_description},
@@ -390,16 +384,17 @@ class Test {
 
   // 2. Deserialize: JSON -> Test
   friend void from_json(const nlohmann::json& j, Test& t) {
+    t.m_testID = j.value("testID", "");
     t.m_name = j.value("name", "");
     t.m_teacher = j.value("teacher", Teacher{});
-    t.m_dueDate = j.value("dueDate", decltype(t.m_dueDate){});
-    t.m_sentDate = j.value("sentDate", decltype(t.m_sentDate){});
+    t.m_creationDate = j.value("creationDate", decltype(t.m_creationDate){});
     t.m_test = j.value("test", decltype(t.m_test){});
     t.m_students = j.value("students", decltype(t.m_students){});
     t.m_description = j.value("description", "");
     t.m_subject = j.value("subject", "");
     t.m_level = j.value("level", decltype(t.m_level){});
   }
+
 };  // Test
 std::size_t maxNameLength(const Test::studentGradeMap& students);
 

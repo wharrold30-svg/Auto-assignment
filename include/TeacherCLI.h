@@ -5,9 +5,9 @@
 #include <iostream>
 #include <string_view>
 
-#include "OpenTest.h"
 #include "ServerClient.h"
 #include "Teacher.h"
+#include "Test.h"
 
 namespace AA {
 namespace Cli {
@@ -150,6 +150,8 @@ class TeacherCli {
   void handlePrintRoster();
   void handlePrintTeacherTests();
   void handlePrintOtherTests();
+  void promptAssignStudentsAfterOpen(int openTestId);
+  void openExistingTestForClass(const AA::Test& sourceTest);
   void handlePrintTeacherOpenTests();
   void handlePrintGradebook();
   void handleCreateTest();

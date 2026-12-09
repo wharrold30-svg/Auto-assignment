@@ -89,15 +89,15 @@ class FakeStudent {
 
     std::string testName = submittedTest.getTestName();
     std::string subject = submittedTest.getSubject();
-    DT::Date dueDate = submittedTest.getDueDate();
+    DT::Date dueDate;
     if (hasOpenTest) {
-      if (dueDate.empty()) {
-        dueDate = matchedOpenTest.getDueDate();
-      }
-      if (testName.empty()) {
+      dueDate = matchedOpenTest.getDueDate();
+      if (testName.empty() || subject.empty()) {
         const auto tIt = m_store.tests.find(resolvedTestId);
         if (tIt != m_store.tests.end()) {
-          testName = tIt->second.getTestName();
+          if (testName.empty()) {
+            testName = tIt->second.getTestName();
+          }
           if (subject.empty()) {
             subject = tIt->second.getSubject();
           }

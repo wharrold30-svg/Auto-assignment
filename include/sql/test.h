@@ -24,7 +24,7 @@ class test : public DataBase<test, AA::Test> {
 
   std::string getTableName() const override { return "tests"; }
 
-  bool saveOpenTest(const AA::OpenTest& openTest);
+  bool saveOpenTest(AA::OpenTest& openTest);
 
   bool loadOpenTestsByDateRange(const DT::Date& startDate,
                                 const DT::Date& endDate,

@@ -8,6 +8,7 @@
 
 #include "Date.h"
 #include "Gradebook.h"
+#include "OpenTest.h"
 #include "School.h"
 #include "Teacher.h"
 #include "Test.h"
@@ -27,17 +28,19 @@ class TimerManagerTest : public ::testing::Test {
 // ============================================================================
 // 1. TEST: Basic Timer Scheduling & Expiration Trigger
 // ============================================================================
+
 TEST_F(TimerManagerTest, BasicExpirationTest) {
   std::cout << "\n--------------------------------------------------\n";
   std::cout
       << "[TEST PART] Testing: Basic Timer Scheduling & Expiration Trigger\n";
 
   std::atomic<bool> callback_fired{false};
+  int received_open_test_id = -1;
   std::string received_test_id = "";
 
-  // Omit unused 'test' parameter name to avoid compiler warnings
-  auto mock_signal = [&](const std::string& test_id, AA::Test&) {
-    received_test_id = test_id;
+  auto mock_signal = [&](const AA::OpenTest& open_test, AA::Test&) {
+    received_open_test_id = open_test.getID();
+    received_test_id = open_test.getTestID();
     callback_fired.store(true);
   };
 
@@ -52,14 +55,18 @@ TEST_F(TimerManagerTest, BasicExpirationTest) {
   AA::Test test("Math Midterm", teacher, "id", 100);
 
   // Set due date 1 second in the future
-  auto t = std::time(nullptr) + 1;
-  std::tm* tm_ptr = std::localtime(&t);
-  DT::Date due_date;
-  due_date.setTM(*tm_ptr);
-  test.setDueDate(due_date);
+  auto now_t = std::time(nullptr);
+  DT::Date creation_date;
+  creation_date.setTM(*std::localtime(&now_t));
 
-  std::string expected_id = test.getTestID();
-  manager.scheduleTest(test);
+  auto due_t = now_t + 1;
+  DT::Date due_date;
+  due_date.setTM(*std::localtime(&due_t));
+
+  AA::OpenTest open_test(101, test.getTestID(), teacher.getTeacherID(),
+                         creation_date, due_date, 60, "open");
+
+  manager.scheduleTest(open_test, test);
 
   // Wait for the timer thread / thread pool to process expiration
   int attempts = 0;
@@ -70,7 +77,9 @@ TEST_F(TimerManagerTest, BasicExpirationTest) {
 
   EXPECT_TRUE(callback_fired.load())
       << "[FAILED] Basic Expiration: Callback failed to fire!";
-  EXPECT_EQ(received_test_id, expected_id)
+  EXPECT_EQ(received_open_test_id, 101)
+      << "[FAILED] Basic Expiration: OpenTest ID mismatch!";
+  EXPECT_EQ(received_test_id, test.getTestID())
       << "[FAILED] Basic Expiration: Test ID mismatch!";
 
   std::cout << "[PASS] Basic Expiration Test passed successfully!\n";
@@ -81,25 +90,25 @@ TEST_F(TimerManagerTest, BasicExpirationTest) {
 // ============================================================================
 // 2. TEST: Dynamic Reset with a Sooner Timer
 // ============================================================================
+
 TEST_F(TimerManagerTest, DynamicResetShorterTimerTest) {
   std::cout << "\n--------------------------------------------------\n";
   std::cout << "[TEST PART] Testing: Dynamic Reset when a shorter/sooner timer "
                "is injected\n";
 
-  std::vector<std::string> triggered_order;
+  std::vector<int> triggered_open_test_ids;
   std::mutex test_mtx;
 
-  // Omit unused 'test' parameter name
-  auto mock_signal = [&](const std::string& test_id, AA::Test&) {
+  auto mock_signal = [&](const AA::OpenTest& open_test, AA::Test&) {
     std::lock_guard<std::mutex> lock(test_mtx);
-    triggered_order.push_back(test_id);
+    triggered_open_test_ids.push_back(open_test.getID());
   };
 
   TimerManager manager([]() { return std::chrono::system_clock::now(); },
                        mock_signal);
 
-  auto make_due_date = [](int seconds) {
-    auto t = std::time(nullptr) + seconds;
+  auto make_date = [](int offset_seconds) {
+    auto t = std::time(nullptr) + offset_seconds;
     std::tm* tm_ptr = std::localtime(&t);
     DT::Date d;
     d.setTM(*tm_ptr);
@@ -114,16 +123,20 @@ TEST_F(TimerManagerTest, DynamicResetShorterTimerTest) {
 
   // 1. Schedule long test (e.g., 3 seconds out)
   AA::Test long_test("Final Exam", teacher, "id1", 100);
-  long_test.setDueDate(make_due_date(3));
-  manager.scheduleTest(long_test);
+  AA::OpenTest long_open_test(201, long_test.getTestID(),
+                              teacher.getTeacherID(), make_date(0),
+                              make_date(3), 90, "open");
+  manager.scheduleTest(long_open_test, long_test);
 
   // Let worker thread pick up the 3-second timer and enter cv.wait_until()
   std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
   // 2. Schedule shorter test (1 second out - should reset wait)
   AA::Test short_test("Pop Quiz", teacher, "id2", 50);
-  short_test.setDueDate(make_due_date(1));
-  manager.scheduleTest(short_test);
+  AA::OpenTest short_open_test(202, short_test.getTestID(),
+                               teacher.getTeacherID(), make_date(0),
+                               make_date(1), 15, "open");
+  manager.scheduleTest(short_open_test, short_test);
 
   // Polling loop to safely wait for both callbacks to complete execution via
   // thread pool
@@ -131,7 +144,7 @@ TEST_F(TimerManagerTest, DynamicResetShorterTimerTest) {
   while (attempts < 40) {
     {
       std::lock_guard<std::mutex> lock(test_mtx);
-      if (triggered_order.size() >= 2) break;
+      if (triggered_open_test_ids.size() >= 2) break;
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     attempts++;
@@ -139,9 +152,9 @@ TEST_F(TimerManagerTest, DynamicResetShorterTimerTest) {
 
   {
     std::lock_guard<std::mutex> lock(test_mtx);
-    ASSERT_GE(triggered_order.size(), 2)
+    ASSERT_GE(triggered_open_test_ids.size(), 2)
         << "[FAILED] Dynamic Reset: Did not trigger both events!";
-    EXPECT_EQ(triggered_order[0], short_test.getTestID())
+    EXPECT_EQ(triggered_open_test_ids[0], 202)
         << "[FAILED] Dynamic Reset: Shorter timer failed to trigger first!";
   }
 
@@ -153,6 +166,7 @@ TEST_F(TimerManagerTest, DynamicResetShorterTimerTest) {
 // ============================================================================
 // 3. TEST: Injected Mock Clock (Controlled Time Progression)
 // ============================================================================
+
 TEST_F(TimerManagerTest, MockClockControlTest) {
   std::cout << "\n--------------------------------------------------\n";
   std::cout << "[TEST PART] Testing: Injected Mock Clock for deterministic "
@@ -161,8 +175,7 @@ TEST_F(TimerManagerTest, MockClockControlTest) {
   auto mock_now = std::chrono::system_clock::now();
   std::atomic<bool> callback_fired{false};
 
-  // Omit unused parameters
-  auto mock_signal = [&](const std::string&, AA::Test&) {
+  auto mock_signal = [&](const AA::OpenTest&, AA::Test&) {
     callback_fired.store(true);
   };
 
@@ -175,14 +188,20 @@ TEST_F(TimerManagerTest, MockClockControlTest) {
   AA::Teacher teacher("Smith", "John", "T1", "john.smith@school.com", school);
   AA::Test future_test("Project Due", teacher, "id3", 100);
 
+  std::time_t now_c = std::chrono::system_clock::to_time_t(mock_now);
+  DT::Date creation_date;
+  creation_date.setTM(*std::localtime(&now_c));
+
   auto future_time = mock_now + std::chrono::hours(1);
   std::time_t ft_c = std::chrono::system_clock::to_time_t(future_time);
-  std::tm* tm_ptr = std::localtime(&ft_c);
   DT::Date due_date;
-  due_date.setTM(*tm_ptr);
-  future_test.setDueDate(due_date);
+  due_date.setTM(*std::localtime(&ft_c));
 
-  manager.scheduleTest(future_test);
+  AA::OpenTest future_open_test(301, future_test.getTestID(),
+                                teacher.getTeacherID(), creation_date, due_date,
+                                120, "open");
+
+  manager.scheduleTest(future_open_test, future_test);
 
   // Verify it hasn't fired prematurely
   std::this_thread::sleep_for(std::chrono::milliseconds(100));

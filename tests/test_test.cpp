@@ -94,17 +94,14 @@ TEST(TestClassTest, ConstructorsAndMetadataGetSet) {
   test.setDescription("Comprehensive final exam");
   test.setLevel(3);
 
-  DT::Date sentDate("2026-11-01 08:00:00");
-  DT::Date dueDate("2026-11-15 17:00:00");
-  test.setSentDate(sentDate);
-  test.setDueDate(dueDate);
+  DT::Date creationDate("2026-11-01 08:00:00");
+  test.setCreationDate(creationDate);
 
   EXPECT_EQ(test.getTestName(), "Final Exam");
   EXPECT_EQ(test.getSubject(), "Computer Science");
   EXPECT_EQ(test.getDescription(), "Comprehensive final exam");
   EXPECT_EQ(test.getLevel(), 3);
-  EXPECT_EQ(test.getSentDate().toStringSql(), sentDate.toStringSql());
-  EXPECT_EQ(test.getDueDate().toStringSql(), dueDate.toStringSql());
+  EXPECT_EQ(test.getCreationDate().toStringSql(), creationDate.toStringSql());
 }
 
 // ============================================================================
@@ -209,21 +206,22 @@ TEST(TestClassTest, StudentTestSubmissionAndGrading) {
 // ============================================================================
 
 TEST(TestClassTest, RandomizationAndRelationalOperators) {
-  // Tests sorting based on due dates (<=>) and equality checks (==), plus
-  // question shuffling.
+  // Tests sorting based on creation dates (<=>) and equality checks (==),
+  // plus question shuffling.
   AA::School mockSchool;
   AA::Teacher teacher("Lee", "Ann", "T004", "ann@school.edu", mockSchool);
 
   AA::Test test1("Math Exam", teacher, "id1", 1);
-  test1.setDueDate(DT::Date("2026-11-10 00:00:00"));
+  test1.setCreationDate(DT::Date("2026-11-10 00:00:00"));
 
   AA::Test test2("Science Exam", teacher, "id2", 1);
-  test2.setDueDate(DT::Date("2026-11-20 00:00:00"));
+  test2.setCreationDate(DT::Date("2026-11-20 00:00:00"));
 
-  // Spaceship operator sorts tests by due date
+  // Spaceship operator sorts tests by creation date
   EXPECT_TRUE(test1 < test2);
 
   AA::Test test1_clone("Math Exam", teacher, "id1", 1);
+  test1_clone.setCreationDate(DT::Date("2026-11-10 00:00:00"));
   EXPECT_TRUE(test1 == test1_clone);
 
   AA::TestVec qVec = {{"Q1", "A1"}, {"Q2", "A2"}, {"Q3", "A3"}};

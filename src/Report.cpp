@@ -18,6 +18,12 @@ AA::Report::Report(const Test& test) : AA::Report{} {
   }
 }
 
+AA::Report::Report(std::span<const std::pair<std::string, float>> entries) {
+  for (const auto& [name, grade] : entries) {
+    m_data.insert({name, grade});
+  }
+}
+
 AA::GradeMap AA::Report::five(
     std::function<void(std::span<DataIter>)> partial_sort_fn) const {
   // 1. Collect lightweight iterators in a single O(N) pass
@@ -60,6 +66,10 @@ AA::GradeMap AA::Report::bottomFive() const {
 }
 
 float AA::Report::mean() const {
+  if (isZero()) {
+    return 0.0f;
+  }
+
   float sum{0.0f};
   for (const auto& [name, grade] : m_data) {
     sum += grade;
@@ -68,6 +78,10 @@ float AA::Report::mean() const {
 }
 
 float AA::Report::meadian() const {
+  if (isZero()) {
+    return 0.0f;
+  }
+
   std::vector<float> grades;
   grades.reserve(m_data.size());
   for (const auto& [name, grade] : m_data) {
@@ -83,6 +97,10 @@ float AA::Report::meadian() const {
 }
 
 float AA::Report::var() const {
+  if (isZero()) {
+    return 0.0f;
+  }
+
   const float mn{mean()};
   float deviation{0.0f};
   for (const auto& [name, grade] : m_data) {
@@ -91,9 +109,19 @@ float AA::Report::var() const {
   return deviation / m_data.size();
 }
 
-float AA::Report::sd() const { return std::sqrt(var()); }
+float AA::Report::sd() const {
+  if (isZero()) {
+    return 0.0f;
+  }
+
+  return std::sqrt(var());
+}
 
 float AA::Report::percentage(std::function<bool(const float)> func) const {
+  if (isZero()) {
+    return 0.0f;
+  }
+
   std::size_t num{0};
   for (const auto& [name, grade] : m_data) {
     if (func(grade)) {
@@ -186,8 +214,9 @@ std::string AA::buildStundentReport(const std::shared_ptr<Student>& pStudent,
       "Keep up the hard work!\n\n"
       "Best regards,\n"
       "{}",
-      student_name, test.getTestName(), test.getSentDate().toStringWithDay(),
-      student_grade, test.getTeacher().getName());
+      student_name, test.getTestName(),
+      test.getCreationDate().toStringWithDay(), student_grade,
+      test.getTeacher().getName());
 
   auto foundTest{test.getStudentTest(pStudent)};
   if (foundTest.empty()) {

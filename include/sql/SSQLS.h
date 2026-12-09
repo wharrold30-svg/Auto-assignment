@@ -49,16 +49,14 @@ sql_create_3(schools, 1, 3, mysqlpp::sql_varchar,
         )
 
     // 4. Tests table (maps to AA::Test metadata)
-    sql_create_8(
-        tests, 1, 8, mysqlpp::sql_varchar,
+    sql_create_7(
+        tests, 1, 7, mysqlpp::sql_varchar,
         test_id,                     // AA::Test::m_testID (Primary Key)
         mysqlpp::sql_varchar, name,  // AA::Test::m_name
         mysqlpp::sql_varchar,
         teacher_id,  // Foreign key -> teachers.teacher_id (AA::Test::m_teacher)
         mysqlpp::sql_varchar,
-        sent_date,  // AA::Test::m_sentDate (DT::Date::toStringSql())
-        mysqlpp::sql_varchar,
-        due_date,  // AA::Test::m_dueDate (DT::Date::toStringSql())
+        creation_date,  // AA::Test::m_creationDate (DT::Date::toStringSql())
         mysqlpp::sql_varchar, subject,    // AA::Test::m_subject
         mysqlpp::sql_text, description,   // AA::Test::m_description
         mysqlpp::sql_int_unsigned, level  // AA::Test::m_level (std::size_t)

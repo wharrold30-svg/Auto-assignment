@@ -19,10 +19,12 @@ class Report {
   GradeMap five(std::function<void(std::span<DataIter>)> partial_sort_fn) const;
   float percentage(std::function<bool(const float)> func) const;
   static auto square(const auto num) { return num * num; }
+  bool isZero() const { return m_data.empty(); }
 
  public:
   Report() = default;
   Report(const Test& test);
+  explicit Report(std::span<const std::pair<std::string, float>> entries);
 
   GradeMap topFive() const;
   GradeMap bottomFive() const;

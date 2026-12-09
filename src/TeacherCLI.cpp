@@ -8,15 +8,20 @@
 #include <expected>
 #include <format>
 #include <iostream>
+#include <map>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "Hash.h"
 #include "OpenTest.h"
+#include "Report.h"
 #include "ServerClient.h"
 #include "Student.h"
 #include "Teacher.h"
@@ -88,14 +93,21 @@ void displayRoster(std::ostream& out, std::span<const AA::Student> roster) {
     return;
   }
 
-  const std::size_t nameSize{AA::maxNameSize(roster)};
+  // Ensure name column is at least wide enough for the "Student Name" header
+  const std::size_t nameSize{
+      std::max<std::size_t>(AA::maxNameSize(roster), 12)};
   auto outIt = std::ostreambuf_iterator<char>(out);
+
+  // Header row and divider
+  std::format_to(outIt, "\n{:>5}  {:>6}  {:<{}} | Grades & GPA\n", "#",
+                 "Period", "Student Name", nameSize);
+  std::format_to(outIt, "{:-<{}}\n", "", 5 + 2 + 6 + 2 + nameSize + 15);
 
   std::size_t num{1};
   for (const auto& student : roster) {
-    std::format_to(outIt, "{:>5}){:>4}{:<{}} | ", num, student.getClassPeriod(),
-                   std::format("{} {}", student.getLName(), student.getFName()),
-                   nameSize);
+    std::format_to(
+        outIt, "{:>5}) {:>6}  {:<{}} | ", num, student.getClassPeriod(),
+        std::format("{} {}", student.getLName(), student.getFName()), nameSize);
     ++num;
 
     for (const auto& test : student.getTests()) {
@@ -106,11 +118,9 @@ void displayRoster(std::ostream& out, std::span<const AA::Student> roster) {
   }
 }
 
-void handleSelectedTest(std::ostream& out, const AA::Test& test) {
-  out << test;
-}
+void printSelectedTest(std::ostream& out, const AA::Test& test) { out << test; }
 
-void handleSelectedOpenTest(std::ostream& out, const AA::OpenTest& test) {
+void printSelectedOpenTest(std::ostream& out, const AA::OpenTest& test) {
   out << test;
 }
 
@@ -197,7 +207,7 @@ std::optional<std::vector<std::size_t>> parseMultiSelectionIndices(
 
   return indices;
 }
-// Inside anonymous namespace in src/TeacherCLI.cpp
+
 constexpr std::array<std::string_view, 12> kAllowedSubjects = {
     "Mathematics",      "English / Language Arts",
     "Science",          "Biology",
@@ -235,6 +245,143 @@ std::optional<std::string_view> promptForSubject(std::ostream& out,
   }
 
   return kAllowedSubjects[*idx];
+}
+void displayGradebook(std::ostream& out, std::istream& in,
+                      std::span<const AA::Student> roster) {
+  if (roster.empty()) {
+    std::println(out, "No students in this class");
+    return;
+  }
+
+  // 1. Collect all unique test names across the roster
+  std::set<std::string> uniqueTests;
+  for (const auto& student : roster) {
+    for (const auto& test : student.getTests()) {
+      uniqueTests.insert(test.getTestName());
+    }
+  }
+  const std::vector<std::string> testColumns(uniqueTests.begin(),
+                                             uniqueTests.end());
+
+  // 2. Calculate column widths
+  const std::size_t nameWidth =
+      std::max<std::size_t>(AA::maxNameSize(roster), 12);
+
+  std::vector<std::size_t> colWidths;
+  colWidths.reserve(testColumns.size());
+  for (const auto& testName : testColumns) {
+    colWidths.push_back(std::max<std::size_t>(testName.size(), 6));
+  }
+
+  auto outIt = std::ostreambuf_iterator<char>(out);
+
+  // 3. Header Row
+  std::format_to(outIt, "\n{:>4}  {:>6}  {:<{}}", "#", "Period", "Student Name",
+                 nameWidth);
+  for (std::size_t i = 0; i < testColumns.size(); ++i) {
+    std::format_to(outIt, " | {:^{}}", testColumns[i], colWidths[i]);
+  }
+  std::format_to(outIt, " | {:>6}\n", "Avg");
+
+  // 4. Divider Line
+  std::size_t totalWidth = 4 + 2 + 6 + 2 + nameWidth + 3 + 6;
+  for (std::size_t w : colWidths) {
+    totalWidth += 3 + w;
+  }
+  std::format_to(outIt, "{:-<{}}\n", "", totalWidth);
+
+  // 5. Rows + collect per-test entries for AA::Report
+  std::map<std::string, std::vector<std::pair<std::string, float>>>
+      scoresByTest;
+
+  std::size_t rowNum{1};
+  for (const auto& student : roster) {
+    const std::string fullName = student.getName();
+
+    std::map<std::string, float> studentScores;
+    for (const auto& test : student.getTests()) {
+      const float grade = test.getGrade();
+      studentScores[test.getTestName()] = grade;
+      scoresByTest[test.getTestName()].emplace_back(fullName, grade);
+    }
+
+    std::format_to(outIt, "{:>4}) {:>6}  {:<{}}", rowNum++,
+                   student.getClassPeriod(), fullName, nameWidth);
+
+    for (std::size_t i = 0; i < testColumns.size(); ++i) {
+      if (const auto it = studentScores.find(testColumns[i]);
+          it != studentScores.end()) {
+        std::format_to(outIt, " | {:>{}.1f}", it->second, colWidths[i]);
+      } else {
+        std::format_to(outIt, " | {:>{}}", "--", colWidths[i]);
+      }
+    }
+
+    std::format_to(outIt, " | {:>6.2f}\n", student.calculateGPA());
+  }
+
+  if (testColumns.empty()) {
+    return;
+  }
+
+  // 6. Summary Stats Footer powered by AA::Report
+  std::format_to(outIt, "{:-<{}}\n", "", totalWidth);
+
+  std::vector<AA::Report> reports;
+  reports.reserve(testColumns.size());
+  for (const auto& testName : testColumns) {
+    reports.emplace_back(scoresByTest[testName]);
+  }
+
+  auto printStatRow = [&](std::string_view label, auto statGetter) {
+    std::format_to(outIt, "{:>4}  {:>6}  {:<{}}", "", "", label, nameWidth);
+    for (std::size_t i = 0; i < reports.size(); ++i) {
+      std::format_to(outIt, " | {:>{}.1f}", statGetter(reports[i]),
+                     colWidths[i]);
+    }
+    std::format_to(outIt, " |\n");
+  };
+
+  printStatRow("Mean", [](const AA::Report& r) { return r.mean(); });
+  printStatRow("Median", [](const AA::Report& r) { return r.meadian(); });
+  printStatRow("Std Dev", [](const AA::Report& r) { return r.sd(); });
+  printStatRow("Pass %",
+               [](const AA::Report& r) { return r.passPercentage(); });
+
+  // 7. Loop for inspecting full AA::Report details for multiple tests
+  while (true) {
+    out << "\nView detailed report for a test? (0 to return to menu):\n";
+    for (std::size_t i = 0; i < testColumns.size(); ++i) {
+      std::println(out, "  {}. {}", i + 1, testColumns[i]);
+    }
+    out << "Choice: ";
+
+    std::string choice;
+    if (!std::getline(in, choice)) {
+      return;
+    }
+
+    // Trim whitespace so " 0 " exits cleanly too
+    const auto first = choice.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+      out << "Invalid test selection.\n";
+      continue;
+    }
+    const auto last = choice.find_last_not_of(" \t\r\n");
+    const std::string_view trimmed =
+        std::string_view{choice}.substr(first, last - first + 1);
+
+    if (trimmed == "0") {
+      return;
+    }
+
+    if (const auto idx = parseSelectionIndex(trimmed, testColumns.size())) {
+      std::println(out, "\n=== Report: {} ===", testColumns[*idx]);
+      out << reports[*idx];
+    } else {
+      out << "Invalid test selection.\n";
+    }
+  }
 }
 
 }  // namespace
@@ -412,11 +559,11 @@ void AA::Cli::TeacherCli::handlePrintTeacherTests() {
       // 2. Print row
       [this](const AA::Test& test) {
         m_out << test.getTestName() << " [ID: " << test.getTestID() << "]"
-              << " - Created on: " << test.getDueDate().toStringWithDay();
+              << " - Created on: " << test.getCreationDate().toStringWithDay();
       },
       // 3. Handle selection (screen is already cleared right before this runs)
       [this](const AA::Test& selectedTest) {
-        handleSelectedTest(m_out, selectedTest);
+        printSelectedTest(m_out, selectedTest);
       });
 }
 
@@ -437,8 +584,104 @@ void AA::Cli::TeacherCli::handlePrintTeacherOpenTests() {
       },
       // 3. Handle selection (screen is already cleared right before this runs)
       [this](const AA::OpenTest& selectedOpenTest) {
-        handleSelectedOpenTest(m_out, selectedOpenTest);
+        printSelectedOpenTest(m_out, selectedOpenTest);
       });
+}
+
+void AA::Cli::TeacherCli::promptAssignStudentsAfterOpen(int openTestId) {
+  if (openTestId <= 0) {
+    return;
+  }
+
+  std::println(m_out, "Open Test ID: {}", openTestId);
+  m_out << "\nWould you like to assign students to this open test now?\n"
+        << "1. Assign a single student\n"
+        << "2. Assign multiple students\n"
+        << "0. Skip for now\n"
+        << "Choice: ";
+
+  std::string assignChoice;
+  if (!std::getline(m_in >> std::ws, assignChoice)) {
+    return;
+  }
+
+  if (assignChoice == "1") {
+    assignStudentsToOpenTest(openTestId, /*allowMultiple=*/false);
+  } else if (assignChoice == "2") {
+    assignStudentsToOpenTest(openTestId, /*allowMultiple=*/true);
+  }
+}
+
+void AA::Cli::TeacherCli::openExistingTestForClass(const AA::Test& sourceTest) {
+  m_out << "\nOpen this test for your class? (y/n): ";
+  std::string confirm;
+  if (!std::getline(m_in >> std::ws, confirm) || confirm.empty() ||
+      (confirm[0] != 'y' && confirm[0] != 'Y')) {
+    return;
+  }
+
+  m_out << "Due Date (YYYY-MM-DD): ";
+  std::string dueDateStr;
+  if (!std::getline(m_in >> std::ws, dueDateStr) || dueDateStr.empty()) {
+    m_out << "Cancelled: Due date cannot be empty.\n";
+    return;
+  }
+
+  m_out << "Duration in minutes (0 for untimed): ";
+  std::string durationStr;
+  int duration{0};
+  if (std::getline(m_in >> std::ws, durationStr) && !durationStr.empty()) {
+    const auto [ptr, ec] = std::from_chars(
+        durationStr.data(), durationStr.data() + durationStr.size(), duration);
+    if (ec != std::errc{} || ptr != durationStr.data() + durationStr.size() ||
+        duration < 0) {
+      m_out << "Invalid duration, defaulting to 0.\n";
+      duration = 0;
+    }
+  }
+
+  // Construct AA::OpenTest so to_json matches extractOpenTest() on the server
+  AA::OpenTest newOpenTest;
+  newOpenTest.setTestID(sourceTest.getTestID());
+  newOpenTest.setTeacherID(m_teacher.getTeacherID());
+  newOpenTest.setDueDate(DT::Date{dueDateStr});
+  newOpenTest.setDuration(duration);
+
+  const nlohmann::json openPayload = {
+      {"data",
+       "test"},  // Match the route that dispatches to handleSaveOpenTest
+      {"action", "save_open_test"},
+      {"payload", {{"open_test", newOpenTest}}}};
+
+  const auto openResult = m_client.sendRequest(openPayload);
+  if (!openResult.has_value()) {
+    m_out << convertJSONErrorToString(makeErrorJson(
+                 "save_open_test", transportErrorMessage(openResult.error())))
+          << '\n';
+    return;
+  }
+
+  const auto& respJson = *openResult;
+  if (respJson.value("status", "") != "ok" || !respJson.contains("result") ||
+      !respJson["result"].is_object()) {
+    const std::string msg =
+        respJson.value("message", "Failed to save open test");
+    m_out << convertJSONErrorToString(makeErrorJson("save_open_test", msg))
+          << '\n';
+    return;
+  }
+
+  const auto& resultObj = respJson["result"];
+  int openTestId = resultObj.value("open_test_id", 0);
+  if (openTestId <= 0 && resultObj.contains("open_test") &&
+      resultObj["open_test"].is_object()) {
+    openTestId = resultObj["open_test"].value("id", 0);
+  }
+
+  std::println(m_out, "\nTest '{}' (ID: {}) opened for your class!",
+               sourceTest.getTestName(), sourceTest.getTestID());
+
+  promptAssignStudentsAfterOpen(openTestId);
 }
 
 void AA::Cli::TeacherCli::handlePrintOtherTests() {
@@ -448,7 +691,7 @@ void AA::Cli::TeacherCli::handlePrintOtherTests() {
   }
 
   const std::string subject{*subjectOpt};
-  const std::string title = subject.empty() ? "Tests from other Teachers"
+  const std::string title = subject.empty() ? "Tests from Other Teachers"
                                             : ("Other Tests - " + subject);
 
   runPaginatedMenu<AA::Test>(
@@ -461,10 +704,11 @@ void AA::Cli::TeacherCli::handlePrintOtherTests() {
       [this](const AA::Test& test) {
         m_out << test.getTestName() << " [ID: " << test.getTestID() << "]"
               << " - Subject: " << test.getSubject()
-              << " | Due: " << test.getDueDate().toStringWithDay();
+              << " | Created: " << test.getCreationDate().toStringWithDay();
       },
       [this](const AA::Test& selectedTest) {
-        handleSelectedTest(m_out, selectedTest);
+        printSelectedTest(m_out, selectedTest);
+        openExistingTestForClass(selectedTest);
       });
 }
 
@@ -628,18 +872,11 @@ void AA::Cli::TeacherCli::handleCreateTest() {
     }
   }
 
-  m_out << "Due Date (YYYY-MM-DD): ";
-  std::string dueDateStr;
-  if (!std::getline(m_in >> std::ws, dueDateStr) || dueDateStr.empty()) {
-    m_out << "Cancelled: Due date cannot be empty.\n";
-    return;
-  }
-
-  // 2. Construct AA::Test (passing "" auto-generates m_testID via generateID())
+  // 2. Construct AA::Test (m_creationDate is set automatically; no due date
+  // yet)
   AA::Test newTest(testName, m_teacher, "", level);
   newTest.setSubject(subjectOpt.value());
   newTest.setDescription(description);
-  newTest.setDueDate(DT::Date{dueDateStr});
 
   // 3. Gather QandA items into AA::TestVec and prompt after each pair
   AA::TestVec questions;
@@ -678,72 +915,57 @@ void AA::Cli::TeacherCli::handleCreateTest() {
 
   newTest.setTest(questions);
 
-  // 4. Serialize AA::Test via to_json and send to server
+  // 4. Persist test + questions using TestHandler's "save_with_questions"
+  // action
   const nlohmann::json createPayload = {{"data", "test"},
-                                        {"action", "create"},
-                                        {"payload",
-                                         {{"test", newTest},
-                                          {"test_id", newTest.getTestID()},
-                                          {"open_immediately", true}}}};
+                                        {"action", "save_with_questions"},
+                                        {"payload", {{"test", newTest}}}};
 
   const auto createResult = m_client.sendRequest(createPayload);
   if (!createResult.has_value()) {
-    m_out << convertJSONErrorToString(makeErrorJson(
-                 "create_test", transportErrorMessage(createResult.error())))
+    m_out << convertJSONErrorToString(
+                 makeErrorJson("save_with_questions",
+                               transportErrorMessage(createResult.error())))
           << '\n';
     return;
   }
 
   const auto& respJson = *createResult;
-  if (respJson.value("status", "") != "ok" || !respJson.contains("result") ||
-      !respJson["result"].is_object()) {
+  if (respJson.value("status", "") != "ok") {
     const std::string msg = respJson.value("message", "Failed to create test");
-    m_out << convertJSONErrorToString(makeErrorJson("create_test", msg))
+    m_out << convertJSONErrorToString(makeErrorJson("save_with_questions", msg))
           << '\n';
     return;
   }
 
-  // 5. Extract the created open_test_id and offer student assignment
-  const auto& resultObj = respJson["result"];
-  const int openTestId = resultObj.value("open_test_id", 0);
+  std::println(m_out, "\nTest '{}' (ID: {}) created on {}!",
+               newTest.getTestName(), newTest.getTestID(),
+               newTest.getCreationDate().toStringWithDay());
 
-  std::println(m_out, "\nTest '{}' (ID: {}) created successfully!",
-               newTest.getTestName(), newTest.getTestID());
+  // 5. Offer to open the test now (prompts for due date & student assignment)
+  openExistingTestForClass(newTest);
+}
 
-  if (openTestId <= 0) {
+void AA::Cli::TeacherCli::handlePrintGradebook() {
+  const auto roster = promptAndFetchRoster();
+  if (!roster) {
     return;
   }
-
-  std::println(m_out, "Open Test ID: {}", openTestId);
-  m_out << "\nWould you like to assign students to this open test now?\n"
-        << "1. Assign a single student\n"
-        << "2. Assign multiple students\n"
-        << "0. Skip for now\n"
-        << "Choice: ";
-
-  std::string assignChoice;
-  if (!std::getline(m_in >> std::ws, assignChoice)) {
-    return;
-  }
-
-  if (assignChoice == "1") {
-    assignStudentsToOpenTest(openTestId, /*allowMultiple=*/false);
-  } else if (assignChoice == "2") {
-    assignStudentsToOpenTest(openTestId, /*allowMultiple=*/true);
-  }
+  displayGradebook(m_out, m_in, *roster);
 }
 
 void AA::Cli::TeacherCli::printMenu() const {
   m_out << "\n=== Teacher CLI ===\n"
         << "1. Log in\n"
         << "2. Roster\n"
-        << "3. Your Tests\n"
-        << "4. Your Open Tests\n"
-        << "5. Other Teachers' Tests\n"
-        << "6. Create Test\n"
-        << "7. Assign Single Student to Open Test\n"
-        << "8. Assign Multiple Students to Open Test\n"
-        << "9. Exit\n"
+        << "3. Gradebook\n"
+        << "4. Your Tests\n"
+        << "5. Your Open Tests\n"
+        << "6. Tests from Other Teachers\n"
+        << "7. Create Test\n"
+        << "8. Assign Single Student to Open Test\n"
+        << "9. Assign Multiple Students to Open Test\n"
+        << "10. Exit\n"
         << "Choice: ";
 }
 
@@ -807,22 +1029,30 @@ void AA::Cli::TeacherCli::run() {
         continue;
       }
       clearScreen();
-      handlePrintTeacherTests();
+      handlePrintGradebook();
+      pauseForEnter();
     } else if (line == "4") {
       if (!requireLogin()) {
         pauseForEnter();
         continue;
       }
       clearScreen();
-      handlePrintTeacherOpenTests();
+      handlePrintTeacherTests();
     } else if (line == "5") {
       if (!requireLogin()) {
         pauseForEnter();
         continue;
       }
       clearScreen();
-      handlePrintOtherTests();
+      handlePrintTeacherOpenTests();
     } else if (line == "6") {
+      if (!requireLogin()) {
+        pauseForEnter();
+        continue;
+      }
+      clearScreen();
+      handlePrintOtherTests();
+    } else if (line == "7") {
       if (!requireLogin()) {
         pauseForEnter();
         continue;
@@ -830,7 +1060,7 @@ void AA::Cli::TeacherCli::run() {
       clearScreen();
       handleCreateTest();
       pauseForEnter();
-    } else if (line == "7") {
+    } else if (line == "8") {
       if (!requireLogin()) {
         pauseForEnter();
         continue;
@@ -838,7 +1068,7 @@ void AA::Cli::TeacherCli::run() {
       clearScreen();
       handleInsertSingleStudentIntoOpenTest();
       pauseForEnter();
-    } else if (line == "8") {
+    } else if (line == "9") {
       if (!requireLogin()) {
         pauseForEnter();
         continue;
@@ -846,7 +1076,7 @@ void AA::Cli::TeacherCli::run() {
       clearScreen();
       handleInsertMultipleStudentsIntoOpenTest();
       pauseForEnter();
-    } else if (line == "9") {
+    } else if (line == "10") {
       m_client.disconnect();
       break;
     } else {
