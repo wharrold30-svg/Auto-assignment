@@ -216,7 +216,7 @@ std::string AA::buildStundentReport(const std::shared_ptr<Student>& pStudent,
       "{}",
       student_name, test.getTestName(),
       test.getCreationDate().toStringWithDay(), student_grade,
-      test.getTeacher().getName());
+      test.getTeacher().formatDisplayName());
 
   auto foundTest{test.getStudentTest(pStudent)};
   if (foundTest.empty()) {
