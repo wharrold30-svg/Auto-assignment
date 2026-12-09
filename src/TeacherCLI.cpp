@@ -975,7 +975,7 @@ void AA::Cli::TeacherCli::run() {
     return;
   }
 
-  auto requireLogin = [this]() -> bool {
+  auto ensureLoggedIn = [this]() -> bool {
     if (!loggedIn()) {
       m_out << "\nLog in required!\n";
       return false;
@@ -1016,7 +1016,7 @@ void AA::Cli::TeacherCli::run() {
       m_out << "Log in successful\n";
       pauseForEnter();
     } else if (line == "2") {
-      if (!requireLogin()) {
+      if (!ensureLoggedIn()) {
         pauseForEnter();
         continue;
       }
@@ -1024,7 +1024,7 @@ void AA::Cli::TeacherCli::run() {
       handlePrintRoster();
       pauseForEnter();
     } else if (line == "3") {
-      if (!requireLogin()) {
+      if (!ensureLoggedIn()) {
         pauseForEnter();
         continue;
       }
@@ -1032,28 +1032,28 @@ void AA::Cli::TeacherCli::run() {
       handlePrintGradebook();
       pauseForEnter();
     } else if (line == "4") {
-      if (!requireLogin()) {
+      if (!ensureLoggedIn()) {
         pauseForEnter();
         continue;
       }
       clearScreen();
       handlePrintTeacherTests();
     } else if (line == "5") {
-      if (!requireLogin()) {
+      if (!ensureLoggedIn()) {
         pauseForEnter();
         continue;
       }
       clearScreen();
       handlePrintTeacherOpenTests();
     } else if (line == "6") {
-      if (!requireLogin()) {
+      if (!ensureLoggedIn()) {
         pauseForEnter();
         continue;
       }
       clearScreen();
       handlePrintOtherTests();
     } else if (line == "7") {
-      if (!requireLogin()) {
+      if (!ensureLoggedIn()) {
         pauseForEnter();
         continue;
       }
@@ -1061,7 +1061,7 @@ void AA::Cli::TeacherCli::run() {
       handleCreateTest();
       pauseForEnter();
     } else if (line == "8") {
-      if (!requireLogin()) {
+      if (!ensureLoggedIn()) {
         pauseForEnter();
         continue;
       }
@@ -1069,7 +1069,7 @@ void AA::Cli::TeacherCli::run() {
       handleInsertSingleStudentIntoOpenTest();
       pauseForEnter();
     } else if (line == "9") {
-      if (!requireLogin()) {
+      if (!ensureLoggedIn()) {
         pauseForEnter();
         continue;
       }

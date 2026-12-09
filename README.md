@@ -1,6 +1,147 @@
 ![CI Build Status](https://github.com)
 
 
+## Database Schema Summary
+
+| #  | Entity Name             | Type  | Primary Key | Foreign Keys (Parent Table)                         | Purpose                                                                                                     |
+| :- | :---------------------- | :---- | :---------- | :-------------------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
+| 1  | `schools`               | Table | `name`      | *None*                                              | Stores school details and linked gradebook system name.                                                     |
+| 2  | `teachers`              | Table | `teacher_id`| `school_name` (`schools`)                           | Stores teacher profiles, credentials (`salt`, `password`), and school affiliation.                          |
+| 3  | `students`              | Table | `student_id`| `school_name` (`schools`)                           | Stores student profiles, default class period, and cached `tests_json`.                                     |
+| 4  | `tests`                 | Table | `test_id`   | `teacher_id` (`teachers`)                           | Master templates for tests created by teachers.                                                             |
+| 5  | `test_questions`        | Table | `id`        | `test_id` (`tests`)                                 | Individual questions and answer keys belonging to a test.                                                   |
+| 6  | `student_tests`         | Table | `id`        | `test_id` (`tests`)<br>`student_id` (`students`)    | Completed/graded test records, wrong answers, and final grades per student.                                 |
+| 7  | `teacher_roster`        | Table | `id`        | `teacher_id` (`teachers`)<br>`student_id` (`students`)| Maps which students are enrolled with which teacher by `class_period`.                                      |
+| 8  | `student_schedule`      | View  | *N/A*       | *Reads from `teacher_roster`*                       | Student-centric projection of `teacher_roster` (`student_id`, `teacher_id`, `class_period`).                |
+| 9  | `open_tests`            | Table | `id`        | `test_id` (`tests`)<br>`teacher_id` (`teachers`)    | Active test assignments with creation dates, due dates, and time limits.                                    |
+| 10 | `student_open_test_log` | Table | `id`        | `student_id` (`students`)<br>`open_test_id` (`open_tests`)| Tracks individual student progress (`status`), submission timestamps, and scores for open tests.           |
+| 11 | `gradebooks`            | Table | `name`      | *None*                                              | Stores external gradebook integration URLs and post-template scripts.                                       |
+
+## Schema diagram
+```text
++-----------------------+               +-----------------------+
+
+|      gradebooks       |               |        schools        |
++-----------------------+               +-----------------------+
+
+| PK name (VARCHAR)     |               | PK name (VARCHAR)     |
+|    url                |               |    address            |
+|    post_temp_script   |               |    gradebook          |
++-----------------------+               +-----------------------+
+  (Independent / Lookup)                       | 1          | 1
+
+                                               |            |
+                     +-------------------------+            +-------------------------+
+
+                     | N                                                              | N
+                     v                                                                v
+        +-------------------------+                                      +-------------------------+
+
+        |        teachers         |                                      |        students         |
+        +-------------------------+                                      +-------------------------+
+
+        | PK teacher_id (VARCHAR) |                                      | PK student_id (VARCHAR) |
+        |    l_name               |                                      | UQ email_addr           |
+        |    f_name               |                                      |    l_name               |
+        | UQ email_addr           |                                      |    f_name               |
+        |    salt                 |                                      |    class_period         |
+        |    password             |                                      | FK school_name          |
+        | FK school_name          |                                      |    tests_json           |
+        +-------------------------+                                      +-------------------------+
+
+             | 1          | 1                                               | 1      | 1      | 1
+             |            |                                                 |        |        |
+             |            +---------------+                 +---------------+        |        |
+             |                            |                 |                        |        |
+             | N                          v N               v N                      |        |
+             |                      +-----------------------------+                  |        |
+             |                      |       teacher_roster        |                  |        |
+             |                      +-----------------------------+                  |        |
+             |                      | PK id (INT)                 |                  |        |
+             |                      | FK teacher_id (UQ)          |                  |        |
+             |                      | FK student_id (UQ)          |                  |        |
+             |                      |    class_period (UQ)        |                  |        |
+             |                      +-----------------------------+                  |        |
+             |                                     | (View)                          |        |
+             |                                     v                                 |        |
+             |                      +-----------------------------+                  |        |
+             |                      |   student_schedule [VIEW]   |                  |        |
+             |                      +-----------------------------+                  |        |
+             |                      | id, student_id,             |                  |        |
+             |                      | teacher_id, class_period    |                  |        |
+             |                      +-----------------------------+                  |        |
+             |                                                                       |        |
+             v N                                                                     |        |
+        +-------------------------+                                                  |        |
+
+        |          tests          |                                                  |        |
+        +-------------------------+                                                  |        |
+
+        | PK test_id (VARCHAR)    |                                                  |        |
+        |    name                 |                                                  |        |
+        | FK teacher_id           |                                                  |        |
+        |    creation_date        |                                                  |        |
+        |    subject              |                                                  |        |
+        |    description          |                                                  |        |
+        |    level                |                                                  |        |
+        +-------------------------+                                                  |        |
+
+          | 1       | 1         | 1                                                  |        |
+          |         |           |                                                    |        |
+          | N       |           +-------------------------------+                    |        |
+          v         |                                           |                    |        |
++----------------+  |                                           v N                  v N      |
+
+| test_questions |  |                                 +---------------------------------+     |
++----------------+  |                                 |          student_tests          |     |
+
+| PK id (INT)    |  |                                 +---------------------------------+     |
+| FK test_id     |  |                                 | PK id (INT)                     |     |
+|    question    |  |                                 | FK test_id (UQ)                 |     |
+|    answer      |  |                                 | FK student_id (UQ)              |     |
++----------------+  |                                 |    return_test                  |     |
+
+                    |                                 |    wrong_answers                |     |
+                    v N                               |    grade                        |     |
+        +-------------------------+                   |    rcv_date                     |     |
+
+        |       open_tests        |                   +---------------------------------+     |
+        +-------------------------+                                                           |
+
+        | PK id (INT)             |                                                           |
+        | FK test_id              |                                                           |
+        | FK teacher_id           | (Also references teachers.teacher_id)                     |
+        |    creation_date        |                                                           |
+        |    due_date             |                                                           |
+        |    duration             |                                                           |
+        +-------------------------+                                                           |
+
+                    | 1                                                                       |
+                    |                                                                         |
+                    | N                                                                       v N
+                    +--------------------------> +------------------------------------------------+
+
+                                                 |             student_open_test_log              |
+                                                 +------------------------------------------------+
+
+                                                 | PK id (INT)                                    |
+                                                 | FK student_id (UQ)                             |
+                                                 | FK open_test_id (UQ)                           |
+                                                 |    status                                      |
+                                                 |    submission_date                             |
+                                                 |    score                                       |
+                                                 |    class_period                                |
+                                                 +------------------------------------------------+
+
+
+Quick Reference Legend
+
+• PK: Primary Key
+• FK: Foreign Key
+• UQ: Part of a UNIQUE constraint or composite unique index
+• 1 / N: One-to-Many relationship direction
+```
+
 <!-- Usage -->
 Because your implementation sets the default factory lambda to instantiate RealConnection("localhost", 8080) automatically, your production code continues to work out of the box without any extra setup:
 
