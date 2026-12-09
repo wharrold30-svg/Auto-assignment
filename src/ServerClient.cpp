@@ -152,3 +152,42 @@ bool AA::Client::ServerClient::loadPaginatedTests(
 
   return true;
 }
+
+bool AA::Client::ServerClient::deleteTest(const std::string& testId,
+                                          const std::string& teacherId) {
+  nlohmann::json payload = {{"test_id", testId}};
+  if (!teacherId.empty()) {
+    payload["teacher_id"] = teacherId;
+  }
+
+  nlohmann::json request = {
+      {"data", "test"}, {"action", "delete"}, {"payload", std::move(payload)}};
+
+  auto res = sendRequest(request);
+  if (!res) {
+    return false;
+  }
+
+  const nlohmann::json& response = res.value();
+  return response.value("status", "") == "ok";
+}
+
+bool AA::Client::ServerClient::updateTest(const AA::Test& test,
+                                          const std::string& teacherId) {
+  nlohmann::json payload = {{"test", test}};
+  if (!teacherId.empty()) {
+    payload["teacher_id"] = teacherId;
+  }
+
+  nlohmann::json request = {{"data", "test"},
+                            {"action", "update_with_questions"},
+                            {"payload", std::move(payload)}};
+
+  auto res = sendRequest(request);
+  if (!res) {
+    return false;
+  }
+
+  const nlohmann::json& response = res.value();
+  return response.value("status", "") == "ok";
+}

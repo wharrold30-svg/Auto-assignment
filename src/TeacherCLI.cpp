@@ -680,6 +680,178 @@ void AA::Cli::TeacherCli::handlePrintRoster() {
   displayRoster(m_out, *roster);
 }
 
+void AA::Cli::TeacherCli::deleteSelectedTest(const AA::Test& test) {
+  m_out << "WARNING: Permanently delete Test \"" << test.getTestName()
+        << "\" (ID: " << test.getTestID() << ")? [y/N]: ";
+
+  std::string confirm;
+  if (!std::getline(m_in, confirm) || confirm.empty() ||
+      std::tolower(static_cast<unsigned char>(confirm[0])) != 'y') {
+    m_out << "Deletion cancelled.\n";
+    return;
+  }
+
+  if (m_client.deleteTest(test.getTestID(), m_teacher.getTeacherID())) {
+    m_out << "Test \"" << test.getTestName() << "\" has been deleted.\n";
+  } else {
+    m_out << "[Error] Failed to delete test (it may have active open tests or "
+             "unauthorized access).\n";
+  }
+}
+
+void AA::Cli::TeacherCli::editSelectedTest(AA::Test test) {
+  // Ensure teacher is attached to the Test object before serializing
+  if (test.getTeacher().empty()) {
+    test.setTeacher(m_teacher);
+  }
+
+  while (true) {
+    m_out << "\n========================================\n"
+          << "Editing Test: " << test.getTestName() << " [" << test.getTestID()
+          << "]\n"
+          << "========================================\n"
+          << "  1. Name        : " << test.getTestName() << "\n"
+          << "  2. Subject     : " << test.getSubject() << "\n"
+          << "  3. Description : " << test.getDescription() << "\n"
+          << "  4. Level       : " << test.getLevel() << "\n"
+          << "  5. Edit an existing question (" << test.getTest().size()
+          << " total)\n"
+          << "  6. Add a question\n"
+          << "  7. Remove a question\n"
+          << "  S. Save changes\n"
+          << "  0. Cancel (discard changes)\n"
+          << "> ";
+
+    std::string choice;
+    if (!std::getline(m_in, choice) || choice.empty()) {
+      continue;
+    }
+
+    char cmd =
+        static_cast<char>(std::tolower(static_cast<unsigned char>(choice[0])));
+
+    if (cmd == '1') {
+      m_out << "New name (leave blank to keep \"" << test.getTestName()
+            << "\"): ";
+      std::string val;
+      if (std::getline(m_in, val) && !val.empty()) {
+        test.setTestName(val);
+      }
+    } else if (cmd == '2') {
+      m_out << "New subject (leave blank to keep \"" << test.getSubject()
+            << "\"): ";
+      std::string val;
+      if (std::getline(m_in, val) && !val.empty()) {
+        test.setSubject(val);
+      }
+    } else if (cmd == '3') {
+      m_out << "New description (leave blank to keep current): ";
+      std::string val;
+      if (std::getline(m_in, val) && !val.empty()) {
+        test.setDescription(val);
+      }
+    } else if (cmd == '4') {
+      m_out << "New level (current: " << test.getLevel() << "): ";
+      std::string val;
+      if (std::getline(m_in, val) && !val.empty()) {
+        try {
+          test.setLevel(std::stoul(val));
+        } catch (const std::exception&) {
+          m_out << "Invalid level.\n";
+        }
+      }
+    } else if (cmd == '5') {
+      TestVec questions = test.getTest();
+      if (questions.empty()) {
+        m_out << "This test has no questions to edit.\n";
+        continue;
+      }
+      for (size_t i = 0; i < questions.size(); ++i) {
+        m_out << "  " << (i + 1) << ". Q: " << questions[i].getQuestion()
+              << " | A: " << questions[i].getAnswer() << "\n";
+      }
+      m_out << "Question number to edit (1-" << questions.size() << "): ";
+      std::string qIdxStr;
+      if (!std::getline(m_in, qIdxStr) || qIdxStr.empty()) continue;
+
+      try {
+        size_t idx = std::stoul(qIdxStr);
+        if (idx < 1 || idx > questions.size()) {
+          m_out << "Out of range.\n";
+          continue;
+        }
+        AA::QandA& qa = questions[idx - 1];
+        m_out << "New question (blank to keep): ";
+        std::string newQ;
+        if (std::getline(m_in, newQ) && !newQ.empty()) {
+          qa.setQuestion(newQ);
+        }
+        m_out << "New answer (blank to keep): ";
+        std::string newA;
+        if (std::getline(m_in, newA) && !newA.empty()) {
+          qa.setAnswer(newA);
+        }
+        test.setTest(questions);
+      } catch (const std::exception&) {
+        m_out << "Invalid number.\n";
+      }
+    } else if (cmd == '6') {
+      m_out << "Question text: ";
+      std::string qText;
+      if (!std::getline(m_in, qText) || qText.empty()) continue;
+
+      m_out << "Answer text: ";
+      std::string aText;
+      if (!std::getline(m_in, aText) || aText.empty()) continue;
+
+      TestVec questions = test.getTest();
+      AA::QandA qa(qText, aText);
+      qa.setTestID(test.getTestID());
+      questions.push_back(std::move(qa));
+      test.setTest(questions);
+      m_out << "Question added.\n";
+    } else if (cmd == '7') {
+      TestVec questions = test.getTest();
+      if (questions.empty()) {
+        m_out << "No questions to remove.\n";
+        continue;
+      }
+      for (size_t i = 0; i < questions.size(); ++i) {
+        m_out << "  " << (i + 1) << ". " << questions[i].getQuestion() << "\n";
+      }
+      m_out << "Question number to remove (1-" << questions.size() << "): ";
+      std::string qIdxStr;
+      if (!std::getline(m_in, qIdxStr) || qIdxStr.empty()) continue;
+
+      try {
+        size_t idx = std::stoul(qIdxStr);
+        if (idx >= 1 && idx <= questions.size()) {
+          questions.erase(questions.begin() + static_cast<long>(idx - 1));
+          test.setTest(questions);
+          m_out << "Question removed.\n";
+        } else {
+          m_out << "Out of range.\n";
+        }
+      } catch (const std::exception&) {
+        m_out << "Invalid number.\n";
+      }
+    } else if (cmd == 's') {
+      if (m_client.updateTest(test, m_teacher.getTeacherID())) {
+        m_out << "Test \"" << test.getTestName()
+              << "\" updated successfully.\n";
+      } else {
+        m_out << "[Error] Failed to save test changes.\n";
+      }
+      return;
+    } else if (cmd == '0') {
+      m_out << "Changes discarded.\n";
+      return;
+    } else {
+      m_out << "Invalid option.\n";
+    }
+  }
+}
+
 void AA::Cli::TeacherCli::handlePrintTeacherTests() {
   runPaginatedMenu<AA::Test>(
       "Your Tests", "No tests found.", "Select Test",
@@ -691,12 +863,37 @@ void AA::Cli::TeacherCli::handlePrintTeacherTests() {
       },
       // 2. Print row
       [this](const AA::Test& test) {
-        m_out << test.getTestName() << " [ID: " << test.getTestID() << "]"
-              << " - Created on: " << test.getCreationDate().toStringWithDay();
+        m_out << "[" << test.getTestID() << "] " << test.getTestName()
+              << " | Subject: " << test.getSubject();
       },
-      // 3. Handle selection (screen is already cleared right before this runs)
+      // 3. Handle selection
       [this](const AA::Test& selectedTest) {
-        printSelectedTest(m_out, selectedTest);
+        m_out << "\n========================================\n"
+              << selectedTest << "\n"
+              << "========================================\n"
+              << "What would you like to do?\n"
+              << "  1. Open test for a class\n"
+              << "  2. Edit test\n"
+              << "  3. Delete test\n"
+              << "  0. Back to tests list\n"
+              << "> ";
+
+        std::string choice;
+        if (!std::getline(m_in, choice) || choice.empty()) {
+          return;
+        }
+
+        if (choice == "1") {
+          openExistingTestForClass(selectedTest);
+        } else if (choice == "2") {
+          editSelectedTest(selectedTest);
+        } else if (choice == "3") {
+          deleteSelectedTest(selectedTest);
+        } else if (choice == "0") {
+          return;
+        } else {
+          m_out << "Invalid choice.\n";
+        }
       },
       m_out, m_in);
 }

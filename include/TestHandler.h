@@ -38,6 +38,10 @@ class TestHandler final : public Handler {
     if (action == "update") {
       return handleUpdate(repo, payload);
     }
+    if (action == "update_with_questions") {
+      return handleUpdateWithQuestions(repo, payload);
+    }
+
     if (action == "delete" || action == "remove") {
       return handleDelete(repo, payload);
     }
@@ -183,10 +187,67 @@ class TestHandler final : public Handler {
     return ok("update", std::move(result));
   }
 
+  nlohmann::json handleUpdateWithQuestions(
+      AA::Data::test& repo, const nlohmann::json& payload) const {
+    const AA::Test updated = extractTest(payload);
+    const std::string& testId = updated.getTestID();
+    if (testId.empty()) {
+      return error("update_with_questions", "Missing testID on test object");
+    }
+
+    // 1. Verify the test exists and belongs to the requesting teacher
+    AA::Test existing{};
+    if (!repo.read("test_id", testId, existing)) {
+      return error("update_with_questions", "Test not found");
+    }
+
+    if (payload.contains("teacher_id") && !payload["teacher_id"].is_null()) {
+      const std::string teacherId =
+          requireField<std::string>(payload, "teacher_id");
+      // Note: Test::fromSSQLS(mysqlpp::Row) leaves teacher_id empty unless
+      // populated, so check updated.getTeacher().getTeacherID() or load full
+      // test
+      AA::Test fullExisting{};
+      if (repo.loadTestWithQuestions(testId, fullExisting) &&
+          !fullExisting.getTeacher().getTeacherID().empty() &&
+          fullExisting.getTeacher().getTeacherID() != teacherId) {
+        return error("update_with_questions",
+                     "Unauthorized: test belongs to another teacher");
+      }
+    }
+
+    // 2. Update test metadata and replace questions
+    if (!repo.update(updated, "test_id", testId)) {
+      return error("update_with_questions", "Failed to update test metadata");
+    }
+
+    if (!repo.removeTestQuestions(testId) ||
+        !repo.saveTestQuestions(testId, updated.getTest())) {
+      return error("update_with_questions", "Failed to update test questions");
+    }
+
+    nlohmann::json result = nlohmann::json::object();
+    result["test"] = updated;
+    return ok("update_with_questions", std::move(result));
+  }
+
   nlohmann::json handleDelete(AA::Data::test& repo,
                               const nlohmann::json& payload) const {
     const std::string idColumn = resolveIdColumn(payload);
     const std::string idValue = resolveIdValue(payload, idColumn);
+
+    if (payload.contains("teacher_id") && !payload["teacher_id"].is_null()) {
+      const std::string teacherId =
+          requireField<std::string>(payload, "teacher_id");
+
+      AA::Test existing{};
+      if (!repo.read(idColumn, idValue, existing)) {
+        return error("delete", "Test not found");
+      }
+      if (existing.getTeacher().getTeacherID() != teacherId) {
+        return error("delete", "Unauthorized: test belongs to another teacher");
+      }
+    }
 
     if (!repo.remove(idColumn, idValue)) {
       return error("delete", "Test not found or could not be deleted");

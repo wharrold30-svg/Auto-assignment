@@ -41,8 +41,9 @@ class TeacherCli {
   void handlePrintReport();
   void handleLogout();
   void closeSelectedTest(const AA::OpenTest& openTest);
+  void deleteSelectedTest(const AA::Test& test);
+  void editSelectedTest(AA::Test test);
 
-  void handleDeleteTest();
   void handleUpdateGradebook();
 
   Client::ServerClient& m_client;

@@ -52,6 +52,10 @@ class ServerClient {
 
   bool closeOpenTest(int openTestId, const std::string& teacherId = "");
 
+  bool deleteTest(const std::string& testId, const std::string& teacherId = "");
+
+  bool updateTest(const AA::Test& test, const std::string& teacherId = "");
+
  private:
   std::string m_host;
   std::uint16_t m_port;
