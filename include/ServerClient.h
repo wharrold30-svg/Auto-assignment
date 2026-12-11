@@ -2,6 +2,8 @@
 #define SERVER_CLIENT_H
 #include <cstdint>
 #include <expected>
+#include <string>
+#include <vector>
 
 #include "OpenTest.h"
 #include "RealConnection.h"
@@ -31,6 +33,8 @@ class ServerClient {
  public:
   ServerClient(std::string host, std::uint16_t port);
 
+  bool connect();
+  bool reconnect();
   void disconnect();
   [[nodiscard]] bool isConnected() const noexcept;
 
@@ -55,6 +59,10 @@ class ServerClient {
   bool deleteTest(const std::string& testId, const std::string& teacherId = "");
 
   bool updateTest(const AA::Test& test, const std::string& teacherId = "");
+
+  bool updateStudentGrade(const std::string& teacherId,
+                          const std::string& studentId,
+                          const std::string& testId, float newGrade);
 
  private:
   std::string m_host;

@@ -31,6 +31,7 @@ class TeacherCli {
   void openExistingTestForClass(const AA::Test& sourceTest);
   void handlePrintTeacherOpenTests();
   void handlePrintGradebook();
+  void displayGradebook(std::vector<AA::Student>& roster);
   void handleCreateTest();
   std::optional<std::vector<AA::Student>> promptAndFetchRoster();
 
@@ -38,13 +39,10 @@ class TeacherCli {
 
   void handleInsertSingleStudentIntoOpenTest();
   void handleInsertMultipleStudentsIntoOpenTest();
-  void handlePrintReport();
   void handleLogout();
   void closeSelectedTest(const AA::OpenTest& openTest);
   void deleteSelectedTest(const AA::Test& test);
   void editSelectedTest(AA::Test test);
-
-  void handleUpdateGradebook();
 
   Client::ServerClient& m_client;
   std::istream& m_in;

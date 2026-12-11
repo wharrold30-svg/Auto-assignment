@@ -59,8 +59,14 @@ class Teacher {
   }
 
   // spaceship operator overload sothat teacher objects are ordered according to
-  // their school first then their email address
+  // their name, school, and email address in that order
   std::strong_ordering operator<=>(const Teacher& rhs) const {
+    if (const auto ret{m_lName <=> rhs.m_lName}; ret != 0) {
+      return ret;
+    }
+    if (const auto ret{m_fName <=> rhs.m_fName}; ret != 0) {
+      return ret;
+    }
     if (const auto ret{m_school <=> rhs.m_school}; ret != 0) {
       return ret;
     }
@@ -87,8 +93,8 @@ class Teacher {
 
   static Teacher fromSSQLS(const SSQLS::teachers& row,
                            const School& school = School{}) {
-    return Teacher(row.teacher_id, row.l_name, row.f_name, row.email_addr,
-                   school  // Pass the hydrated School object here
+    return Teacher(row.l_name, row.f_name, row.teacher_id, row.email_addr,
+                   school  // pass the hydrated school
     );
   }
 

@@ -273,7 +273,7 @@ std::string AA::Test::generateID() {
   // Resize the string down to the actual number of characters written
   static const char alphanum[] =
       "0123456789"
-      "abcdefghijklmnopqrstuvexyz"
+      "abcdefghijklmnopqrstuvwxyz"
       "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   const int strLen{std::size(alphanum) - 1};
 

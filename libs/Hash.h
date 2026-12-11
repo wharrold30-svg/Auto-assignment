@@ -2,31 +2,40 @@
 #define HASH_H
 
 #include <string>
+#include <string_view>
 
 #include "cryptopp/sha.h"
 
 namespace Hash {
+
+inline std::string toHex(std::string_view digest) {
+  static constexpr char kHexDigits[] =
+      "0123456789"
+      "abcdefghijklmnopqrstuvwxyz"
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  std::string hex;
+  hex.reserve(digest.size() * 2);
+  for (unsigned char byte : digest) {
+    hex.push_back(kHexDigits[(byte >> 4) & 0x0F]);
+    hex.push_back(kHexDigits[byte & 0x0F]);
+  }
+  return hex;
+}
+
 class Hash {
  private:
   CryptoPP::SHA512 m_sha;
 
  public:
   std::string operator()(const std::string& input) {
-    // 1. Allocate the output buffer on the stack (SHA-512 digest is always 64
-    // bytes)
     unsigned char buffer[CryptoPP::SHA512::DIGESTSIZE];
-
-    // 2. Calculate the digest directly using the input string's data pointer
     m_sha.CalculateDigest(buffer,
                           reinterpret_cast<const unsigned char*>(input.data()),
                           input.size());
-
-    // 3. Return a std::string constructed directly from the stack buffer
     return std::string(reinterpret_cast<char*>(buffer),
                        CryptoPP::SHA512::DIGESTSIZE);
   }
-
-  // Destructor is no longer needed! RAII handles everything automatically.
 };
+
 }  // namespace Hash
 #endif

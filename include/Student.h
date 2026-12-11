@@ -18,22 +18,30 @@ class Student {
  private:
   class test {
    private:
+    std::string m_testID;
     std::string m_testName;
     float m_grade;
     DT::Date m_date;
 
    public:
     test() = default;
-    test(const std::string& tName, const float g, DT::Date d)
-        : m_testName{tName}, m_grade{g}, m_date{d} {}
+    test(const std::string tID, const std::string& tName, const float g,
+         DT::Date d)
+        : m_testID{tID}, m_testName{tName}, m_grade{g}, m_date{d} {}
 
     // getters
     const std::string& getTestName() const { return m_testName; }
     float getGrade() const { return m_grade; }
     const DT::Date& getDate() const { return m_date; }
+    const std::string& getTestID() const { return m_testID; }
 
     std::partial_ordering operator<=>(const test& rhs) const {
       // First compare by test name
+      if (!m_testID.empty()) {
+        if (auto cmp = m_testName <=> rhs.m_testID; cmp != 0) {
+          return cmp;
+        }
+      }
       if (auto cmp = m_testName <=> rhs.m_testName; cmp != 0) {
         return cmp;
       }
@@ -43,13 +51,18 @@ class Student {
 
     // 2. Equality operator == (Required explicitly when customizing <=>)
     bool operator==(const test& rhs) const {
+      if (!m_testID.empty()) {
+        return m_testID == rhs.m_testID;
+      }
       return (m_testName == rhs.m_testName) && (m_date == rhs.m_date);
     }
 
     // 1. Serialize: test -> JSON
     friend void to_json(nlohmann::json& j, const test& t) {
-      j = nlohmann::json{
-          {"testName", t.m_testName}, {"grade", t.m_grade}, {"date", t.m_date}};
+      j = nlohmann::json{{"testName", t.m_testName},
+                         {"grade", t.m_grade},
+                         {"date", t.m_date},
+                         {"testID", t.m_testID}};
     }
 
     // 2. Deserialize: JSON -> test
@@ -57,6 +70,7 @@ class Student {
       t.m_testName = j.value("testName", "");
       t.m_grade = j.value("grade", 0.0f);
       t.m_date = j.value("date", decltype(t.m_date){});
+      t.m_testID = j.value("testID", "");
     }
   };  // test
   std::string m_studentID;
@@ -112,7 +126,12 @@ class Student {
 
   void addTest(const std::string& testname, const float grade,
                const DT::Date& date) {
-    m_tests.emplace_back(testname, grade, date);
+    addTest("", testname, grade, date);
+  }
+
+  void addTest(const std::string& testID, const std::string& testname,
+               float grade, const DT::Date& date) {
+    m_tests.emplace_back(testID, testname, grade, date);
   }
   // clear the object
   void clear() { *this = Student{}; }
@@ -130,6 +149,14 @@ class Student {
                                  [&tName, &d](const test& t) {
                                    return (t.getTestName() == tName) &&
                                           (t.getDate() == d);
+                                 }),
+                  m_tests.end());
+  }
+
+  void removeTestByID(const std::string& testID) {
+    m_tests.erase(std::remove_if(m_tests.begin(), m_tests.end(),
+                                 [&testID](const test& t) {
+                                   return (t.getTestID() == testID);
                                  }),
                   m_tests.end());
   }

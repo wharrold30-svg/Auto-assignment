@@ -72,6 +72,11 @@ class TeacherHandler final : public Handler {
     }
 
     // Roster & class periods
+    if (action == "update_grade") {
+      return handleUpdateGrade(repo, payload);
+    }
+
+    // Roster & class periods
     if (action == "load_roster" || action == "get_roster" ||
         action == "roster") {
       return handleLoadRoster(repo, payload);
@@ -452,8 +457,30 @@ class TeacherHandler final : public Handler {
                                  {"student_id", studentId},
                                  {"class_period", classPeriod}});
   }
-};
 
+  nlohmann::json handleUpdateGrade(AA::Data::teacher& repo,
+                                   const nlohmann::json& payload) const {
+    const std::string teacherId =
+        requireField<std::string>(payload, "teacher_id");
+    const std::string studentId =
+        requireField<std::string>(payload, "student_id");
+    const std::string testId = requireField<std::string>(payload, "test_id");
+    const float newGrade = requireField<float>(payload, "grade");
+
+    if (newGrade < 0.0f || newGrade > 100.0f) {
+      return error("update_grade", "Grade must be between 0 and 100");
+    }
+
+    if (!repo.updateStudentGrade(teacherId, studentId, testId, newGrade)) {
+      return error("update_grade",
+                   "Failed to update grade (record not found or unauthorized)");
+    }
+
+    return ok("update_grade", {{"teacher_id", teacherId},
+                               {"student_id", studentId},
+                               {"test_id", testId},
+                               {"grade", newGrade}});
+  }
+};  // TeacherHandler
 }  // namespace AA::Server::Request
-
-#endif  // AA_SERVER_REQUEST_TEACHER_HANDLER_H
+#endif  // AA_TEACHER_HANDLER_H

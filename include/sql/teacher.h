@@ -79,6 +79,10 @@ class teacher : public DataBase<teacher, AA::Teacher> {
   bool loadTeacherByEmail(const std::string& email,
                           AA::Teacher& out_teacher) const;
 
+  bool updateStudentGrade(const std::string& teacherId,
+                          const std::string& studentId,
+                          const std::string& testId, float newGrade);
+
 };  // teacher
 }  // namespace Data
 }  // namespace AA

@@ -48,6 +48,18 @@ class Date {
  public:
   Date();
   explicit Date(const std::tm& date);
+  // Valid date/time string formats accepted by DT::Date::validateDateTime():
+  //   1. RFC 5322 with weekday    : "Day, DD Mon YYYY HH:MM:SS +HHMM"   (e.g.,
+  //   "Wed, 18 Nov 2026 14:30:00 +0000")
+  //   2. RFC 5322 without weekday : "DD Mon YYYY HH:MM:SS +HHMM"        (e.g.,
+  //   "18 Nov 2026 14:30:00 +0000")
+  //   3. SQL / Log format         : "YYYY-MM-DD HH:MM:SS[.ffffff]"    (e.g.,
+  //   "2026-11-18 14:30:00")
+  //   4. ISO 8601 / RFC 3339      : "YYYY-MM-DDTHH:MM:SS[.ffffff]Z"   (e.g.,
+  //   "2026-11-18T14:30:00Z" or with "+HHMM"/"-HHMM")
+  // Note: A date-only string without a time component (such as "2026-11-18") is
+  // not currently accepted.
+
   explicit Date(std::string_view date);
 
   Date(const Date& otherDate);
@@ -97,6 +109,18 @@ class Date {
   inline bool isLT() const { return m_isLT; }
 
   // setters
+  // Valid date/time string formats accepted by DT::Date::validateDateTime():
+  //   1. RFC 5322 with weekday    : "Day, DD Mon YYYY HH:MM:SS +HHMM"   (e.g.,
+  //   "Wed, 18 Nov 2026 14:30:00 +0000")
+  //   2. RFC 5322 without weekday : "DD Mon YYYY HH:MM:SS +HHMM"        (e.g.,
+  //   "18 Nov 2026 14:30:00 +0000")
+  //   3. SQL / Log format         : "YYYY-MM-DD HH:MM:SS[.ffffff]"    (e.g.,
+  //   "2026-11-18 14:30:00")
+  //   4. ISO 8601 / RFC 3339      : "YYYY-MM-DDTHH:MM:SS[.ffffff]Z"   (e.g.,
+  //   "2026-11-18T14:30:00Z" or with "+HHMM"/"-HHMM")
+  // Note: A date-only string without a time component (such as "2026-11-18") is
+  // not currently accepted.
+
   void setTM(std::string_view str = " ");
   void setTM(const std::tm& date) { m_date = date; }
   inline void normalize() { std::mktime(&m_date); }

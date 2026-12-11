@@ -536,6 +536,7 @@ bool AA::Data::teacher::loadRosterHelper(
           << "       s.l_name, "
           << "       s.f_name, "
           << "       s.school_name, "
+          << "       t.test_id, "
           << "       t.name AS test_name, "
           << "       st.grade, "
           << "       st.rcv_date "
@@ -589,12 +590,15 @@ bool AA::Data::teacher::loadRosterHelper(
       // Check !test_name.is_null() so tests belonging to other teachers are
       // skipped
       if (!row["grade"].is_null() && !row["test_name"].is_null()) {
+        std::string testId =
+            row["test_id"].is_null() ? "" : row["test_id"].c_str();
         std::string testName = row["test_name"].c_str();
         const float grade = static_cast<float>(row["grade"]);
         std::string rcvDateStr =
             row["rcv_date"].is_null() ? "" : row["rcv_date"].c_str();
 
-        out_roster[it->second].addTest(testName, grade, DT::Date{rcvDateStr});
+        out_roster[it->second].addTest(testId, testName, grade,
+                                       DT::Date{rcvDateStr});
       }
     }
 
@@ -615,4 +619,48 @@ bool AA::Data::teacher::loadRosterForPeriod(
     const std::string& teacherId, unsigned int classPeriod,
     std::vector<AA::Student>& out_roster) const {
   return loadRosterHelper(teacherId, classPeriod, out_roster);
+}
+
+bool AA::Data::teacher::updateStudentGrade(const std::string& teacherId,
+                                           const std::string& studentId,
+                                           const std::string& testId,
+                                           float newGrade) {
+  if (!m_conn.connected() || teacherId.empty() || studentId.empty() ||
+      testId.empty() || newGrade < 0.0f || newGrade > 100.0f) {
+    return false;
+  }
+
+  try {
+    mysqlpp::Query query = m_conn.query();
+    query << "UPDATE student_tests st "
+          << "INNER JOIN teacher_roster tr ON st.student_id = tr.student_id "
+          << "SET st.grade = " << newGrade << " "
+          << "WHERE tr.teacher_id = " << mysqlpp::quote << teacherId << " "
+          << "AND st.student_id = " << mysqlpp::quote << studentId << " "
+          << "AND st.test_id = " << mysqlpp::quote << testId;
+
+    mysqlpp::SimpleResult res = query.execute();
+    if (!res) {
+      return false;
+    }
+
+    if (res.rows() > 0) {
+      return true;
+    }
+
+    // res.rows() == 0 may mean the grade was already equal to newGrade;
+    // verify the record exists and belongs to this teacher's roster.
+    mysqlpp::Query checkQuery = m_conn.query();
+    checkQuery
+        << "SELECT 1 FROM student_tests st "
+        << "INNER JOIN teacher_roster tr ON st.student_id = tr.student_id "
+        << "WHERE tr.teacher_id = " << mysqlpp::quote << teacherId << " "
+        << "AND st.student_id = " << mysqlpp::quote << studentId << " "
+        << "AND st.test_id = " << mysqlpp::quote << testId << " LIMIT 1";
+
+    mysqlpp::StoreQueryResult checkRes = checkQuery.store();
+    return checkRes && checkRes.num_rows() > 0;
+  } catch (const mysqlpp::Exception&) {
+    return false;
+  }
 }

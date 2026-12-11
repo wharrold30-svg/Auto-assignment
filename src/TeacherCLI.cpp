@@ -27,6 +27,7 @@
 #include "ServerClient.h"
 #include "Student.h"
 #include "Teacher.h"
+#include "Test.h"
 #include "nlohmann/json.hpp"
 
 namespace {
@@ -248,143 +249,6 @@ std::optional<std::string_view> promptForSubject(std::ostream& out,
 
   return kAllowedSubjects[*idx];
 }
-void displayGradebook(std::ostream& out, std::istream& in,
-                      std::span<const AA::Student> roster) {
-  if (roster.empty()) {
-    std::println(out, "No students in this class");
-    return;
-  }
-
-  // 1. Collect all unique test names across the roster
-  std::set<std::string> uniqueTests;
-  for (const auto& student : roster) {
-    for (const auto& test : student.getTests()) {
-      uniqueTests.insert(test.getTestName());
-    }
-  }
-  const std::vector<std::string> testColumns(uniqueTests.begin(),
-                                             uniqueTests.end());
-
-  // 2. Calculate column widths
-  const std::size_t nameWidth =
-      std::max<std::size_t>(AA::maxNameSize(roster), 12);
-
-  std::vector<std::size_t> colWidths;
-  colWidths.reserve(testColumns.size());
-  for (const auto& testName : testColumns) {
-    colWidths.push_back(std::max<std::size_t>(testName.size(), 6));
-  }
-
-  auto outIt = std::ostreambuf_iterator<char>(out);
-
-  // 3. Header Row
-  std::format_to(outIt, "\n{:>4}  {:>6}  {:<{}}", "#", "Period", "Student Name",
-                 nameWidth);
-  for (std::size_t i = 0; i < testColumns.size(); ++i) {
-    std::format_to(outIt, " | {:^{}}", testColumns[i], colWidths[i]);
-  }
-  std::format_to(outIt, " | {:>6}\n", "Avg");
-
-  // 4. Divider Line
-  std::size_t totalWidth = 4 + 2 + 6 + 2 + nameWidth + 3 + 6;
-  for (std::size_t w : colWidths) {
-    totalWidth += 3 + w;
-  }
-  std::format_to(outIt, "{:-<{}}\n", "", totalWidth);
-
-  // 5. Rows + collect per-test entries for AA::Report
-  std::map<std::string, std::vector<std::pair<std::string, float>>>
-      scoresByTest;
-
-  std::size_t rowNum{1};
-  for (const auto& student : roster) {
-    const std::string fullName = student.getName();
-
-    std::map<std::string, float> studentScores;
-    for (const auto& test : student.getTests()) {
-      const float grade = test.getGrade();
-      studentScores[test.getTestName()] = grade;
-      scoresByTest[test.getTestName()].emplace_back(fullName, grade);
-    }
-
-    std::format_to(outIt, "{:>4}) {:>6}  {:<{}}", rowNum++,
-                   student.getClassPeriod(), fullName, nameWidth);
-
-    for (std::size_t i = 0; i < testColumns.size(); ++i) {
-      if (const auto it = studentScores.find(testColumns[i]);
-          it != studentScores.end()) {
-        std::format_to(outIt, " | {:>{}.1f}", it->second, colWidths[i]);
-      } else {
-        std::format_to(outIt, " | {:>{}}", "--", colWidths[i]);
-      }
-    }
-
-    std::format_to(outIt, " | {:>6.2f}\n", student.calculateGPA());
-  }
-
-  if (testColumns.empty()) {
-    return;
-  }
-
-  // 6. Summary Stats Footer powered by AA::Report
-  std::format_to(outIt, "{:-<{}}\n", "", totalWidth);
-
-  std::vector<AA::Report> reports;
-  reports.reserve(testColumns.size());
-  for (const auto& testName : testColumns) {
-    reports.emplace_back(scoresByTest[testName]);
-  }
-
-  auto printStatRow = [&](std::string_view label, auto statGetter) {
-    std::format_to(outIt, "{:>4}  {:>6}  {:<{}}", "", "", label, nameWidth);
-    for (std::size_t i = 0; i < reports.size(); ++i) {
-      std::format_to(outIt, " | {:>{}.1f}", statGetter(reports[i]),
-                     colWidths[i]);
-    }
-    std::format_to(outIt, " |\n");
-  };
-
-  printStatRow("Mean", [](const AA::Report& r) { return r.mean(); });
-  printStatRow("Median", [](const AA::Report& r) { return r.meadian(); });
-  printStatRow("Std Dev", [](const AA::Report& r) { return r.sd(); });
-  printStatRow("Pass %",
-               [](const AA::Report& r) { return r.passPercentage(); });
-
-  // 7. Loop for inspecting full AA::Report details for multiple tests
-  while (true) {
-    out << "\nView detailed report for a test? (0 to return to menu):\n";
-    for (std::size_t i = 0; i < testColumns.size(); ++i) {
-      std::println(out, "  {}. {}", i + 1, testColumns[i]);
-    }
-    out << "Choice: ";
-
-    std::string choice;
-    if (!std::getline(in, choice)) {
-      return;
-    }
-
-    // Trim whitespace so " 0 " exits cleanly too
-    const auto first = choice.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) {
-      out << "Invalid test selection.\n";
-      continue;
-    }
-    const auto last = choice.find_last_not_of(" \t\r\n");
-    const std::string_view trimmed =
-        std::string_view{choice}.substr(first, last - first + 1);
-
-    if (trimmed == "0") {
-      return;
-    }
-
-    if (const auto idx = parseSelectionIndex(trimmed, testColumns.size())) {
-      std::println(out, "\n=== Report: {} ===", testColumns[*idx]);
-      out << reports[*idx];
-    } else {
-      out << "Invalid test selection.\n";
-    }
-  }
-}
 
 void clearScreen(std::ostream& out) {
   // \033[2J clears the visible screen
@@ -519,6 +383,10 @@ void runPaginatedMenu(const std::string& title, const std::string& emptyMessage,
 }
 }  // namespace
 
+AA::Cli::TeacherCli::TeacherCli(Client::ServerClient& client, std::istream& in,
+                                std::ostream& out)
+    : m_client(client), m_in(in), m_out(out) {}
+
 std::expected<AA::Teacher, nlohmann::json>
 AA::Cli::TeacherCli::authenticateTeacher(std::string_view teacherID,
                                          std::string_view password) {
@@ -552,8 +420,10 @@ AA::Cli::TeacherCli::authenticateTeacher(std::string_view teacherID,
         makeErrorJson("get_credentials", "Invalid username or password"));
   }
 
-  const std::string expectedHash = Hash::Hash{}(
+  const std::string rawHash = Hash::Hash{}(
       std::string{password} + credsData["salt"].get<std::string>());
+  const std::string expectedHash = Hash::toHex(rawHash);
+
   if (expectedHash != credsData["password"].get<std::string>()) {
     return std::unexpected(
         makeErrorJson("get_credentials", "Invalid username or password"));
@@ -740,9 +610,15 @@ void AA::Cli::TeacherCli::editSelectedTest(AA::Test test) {
     } else if (cmd == '2') {
       m_out << "New subject (leave blank to keep \"" << test.getSubject()
             << "\"): ";
-      std::string val;
-      if (std::getline(m_in, val) && !val.empty()) {
-        test.setSubject(val);
+
+      const auto subjectOpt = promptForSubject(m_out, m_in, /*allowAll=*/false);
+      if (!subjectOpt) {
+        return;
+      }
+
+      const std::string subject{*subjectOpt};
+      if (!subject.empty()) {
+        test.setSubject(subject);
       }
     } else if (cmd == '3') {
       m_out << "New description (leave blank to keep current): ";
@@ -994,12 +870,32 @@ void AA::Cli::TeacherCli::openExistingTestForClass(const AA::Test& sourceTest) {
     return;
   }
 
-  m_out << "Due Date (YYYY-MM-DD): ";
+  m_out << "Due Date (Valid date/time string formats accepted by "
+           "DT::Date::validateDateTime():\n"
+           "  1. RFC 5322 with weekday    : \"Day, DD Mon YYYY HH:MM:SS "
+           "+HHMM\"   (e.g., \"Wed, 18 Nov 2026 14:30:00 +0000\")\n"
+           "  2. RFC 5322 without weekday : \"DD Mon YYYY HH:MM:SS +HHMM\"     "
+           "   (e.g., \"18 Nov 2026 14:30:00 +0000\")\n"
+           "  3. SQL / Log format         : \"YYYY-MM-DD HH:MM:SS[.ffffff]\"   "
+           " (e.g., \"2026-11-18 14:30:00\")\n"
+           "  4. ISO 8601 / RFC 3339      : \"YYYY-MM-DDTHH:MM:SS[.ffffff]Z\"  "
+           " (e.g., \"2026-11-18T14:30:00Z\" or with \"+HHMM\"/\"-HHMM\")\n"
+           "Note: A date-only string without a time component (such as "
+           "\"2026-11-18\") is not currently accepted.\n"
+           "): ";
   std::string dueDateStr;
-  if (!std::getline(m_in >> std::ws, dueDateStr) || dueDateStr.empty()) {
+  if (!std::getline(m_in, dueDateStr)) {
+    m_out << "Cancelled: Failed to read due date.\n";
+    return;
+  }
+
+  const auto first = dueDateStr.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) {
     m_out << "Cancelled: Due date cannot be empty.\n";
     return;
   }
+  const auto last = dueDateStr.find_last_not_of(" \t\r\n");
+  dueDateStr = dueDateStr.substr(first, last - first + 1);
 
   m_out << "Duration in minutes (0 for untimed): ";
   std::string durationStr;
@@ -1018,7 +914,12 @@ void AA::Cli::TeacherCli::openExistingTestForClass(const AA::Test& sourceTest) {
   AA::OpenTest newOpenTest;
   newOpenTest.setTestID(sourceTest.getTestID());
   newOpenTest.setTeacherID(m_teacher.getTeacherID());
-  newOpenTest.setDueDate(DT::Date{dueDateStr});
+  try {
+    newOpenTest.setDueDate(DT::Date{dueDateStr});
+  } catch (const DT::DateError& err) {
+    m_out << "Invalid due date (" << err.what() << "). Operation cancelled.\n";
+    return;
+  }
   newOpenTest.setDuration(duration);
 
   const nlohmann::json openPayload = {
@@ -1323,12 +1224,249 @@ void AA::Cli::TeacherCli::handleCreateTest() {
   openExistingTestForClass(newTest);
 }
 
+void AA::Cli::TeacherCli::displayGradebook(std::vector<AA::Student>& roster) {
+  if (roster.empty()) {
+    std::println(m_out, "No students in this class");
+    return;
+  }
+
+  while (true) {
+    // 1. Collect all unique test names across the roster
+    std::set<std::string> uniqueTests;
+    for (const auto& student : roster) {
+      for (const auto& test : student.getTests()) {
+        uniqueTests.insert(test.getTestName());
+      }
+    }
+    const std::vector<std::string> testColumns(uniqueTests.begin(),
+                                               uniqueTests.end());
+
+    // 2. Calculate column widths
+    const std::size_t nameWidth =
+        std::max<std::size_t>(AA::maxNameSize(roster), 12);
+
+    std::vector<std::size_t> colWidths;
+    colWidths.reserve(testColumns.size());
+    for (const auto& testName : testColumns) {
+      colWidths.push_back(std::max<std::size_t>(testName.size(), 6));
+    }
+
+    auto outIt = std::ostreambuf_iterator<char>(m_out);
+
+    // 3. Header Row
+    std::format_to(outIt, "\n{:>4}  {:>6}  {:<{}}", "#", "Period",
+                   "Student Name", nameWidth);
+    for (std::size_t i = 0; i < testColumns.size(); ++i) {
+      std::format_to(outIt, " | {:^{}}", testColumns[i], colWidths[i]);
+    }
+    std::format_to(outIt, " | {:>6}\n", "Avg");
+
+    // 4. Divider Line
+    std::size_t totalWidth = 4 + 2 + 6 + 2 + nameWidth + 3 + 6;
+    for (std::size_t w : colWidths) {
+      totalWidth += 3 + w;
+    }
+    std::format_to(outIt, "{:-<{}}\n", "", totalWidth);
+
+    // 5. Rows + collect per-test entries for AA::Report
+    std::map<std::string, std::vector<std::pair<std::string, float>>>
+        scoresByTest;
+
+    std::size_t rowNum{1};
+    for (const auto& student : roster) {
+      const std::string fullName = student.getName();
+
+      std::map<std::string, float> studentScores;
+      for (const auto& test : student.getTests()) {
+        const float grade = test.getGrade();
+        studentScores[test.getTestName()] = grade;
+        scoresByTest[test.getTestName()].emplace_back(fullName, grade);
+      }
+
+      std::format_to(outIt, "{:>4}) {:>6}  {:<{}}", rowNum++,
+                     student.getClassPeriod(), fullName, nameWidth);
+
+      for (std::size_t i = 0; i < testColumns.size(); ++i) {
+        if (const auto it = studentScores.find(testColumns[i]);
+            it != studentScores.end()) {
+          std::format_to(outIt, " | {:>{}.1f}", it->second, colWidths[i]);
+        } else {
+          std::format_to(outIt, " | {:>{}}", "--", colWidths[i]);
+        }
+      }
+
+      std::format_to(outIt, " | {:>6.2f}\n", student.calculateGPA());
+    }
+
+    if (testColumns.empty()) {
+      m_out << "\nNo recorded test grades for this roster.\n";
+      return;
+    }
+
+    // 6. Summary Stats Footer powered by AA::Report
+    std::format_to(outIt, "{:-<{}}\n", "", totalWidth);
+
+    std::vector<AA::Report> reports;
+    reports.reserve(testColumns.size());
+    for (const auto& testName : testColumns) {
+      reports.emplace_back(scoresByTest[testName]);
+    }
+
+    auto printStatRow = [&](std::string_view label, auto statGetter) {
+      std::format_to(outIt, "{:>4}  {:>6}  {:<{}}", "", "", label, nameWidth);
+      for (std::size_t i = 0; i < reports.size(); ++i) {
+        std::format_to(outIt, " | {:>{}.1f}", statGetter(reports[i]),
+                       colWidths[i]);
+      }
+      std::format_to(outIt, " |\n");
+    };
+
+    printStatRow("Mean", [](const AA::Report& r) { return r.mean(); });
+    printStatRow("Median", [](const AA::Report& r) { return r.meadian(); });
+    printStatRow("Std Dev", [](const AA::Report& r) { return r.sd(); });
+    printStatRow("Pass %",
+                 [](const AA::Report& r) { return r.passPercentage(); });
+
+    // 7. Integrated Gradebook Actions
+    m_out << "\nGradebook Options:\n"
+          << "  1. View detailed report for a test\n"
+          << "  2. Update a student's grade\n"
+          << "  0. Return to menu\n"
+          << "Choice: ";
+
+    std::string actionChoice;
+    if (!std::getline(m_in, actionChoice)) {
+      return;
+    }
+
+    const auto first = actionChoice.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+      m_out << "Invalid choice.\n";
+      continue;
+    }
+    const auto last = actionChoice.find_last_not_of(" \t\r\n");
+    const std::string_view trimmed =
+        std::string_view{actionChoice}.substr(first, last - first + 1);
+
+    if (trimmed == "0") {
+      return;
+    } else if (trimmed == "1") {
+      m_out << "\nSelect test for detailed report (0 to cancel):\n";
+      for (std::size_t i = 0; i < testColumns.size(); ++i) {
+        std::println(m_out, "  {}. {}", i + 1, testColumns[i]);
+      }
+      m_out << "Choice: ";
+
+      std::string testChoice;
+      if (!std::getline(m_in, testChoice) || testChoice == "0") {
+        continue;
+      }
+
+      if (const auto idx =
+              parseSelectionIndex(testChoice, testColumns.size())) {
+        std::println(m_out, "\n=== Report: {} ===", testColumns[*idx]);
+        m_out << reports[*idx];
+      } else {
+        m_out << "Invalid test selection.\n";
+      }
+    } else if (trimmed == "2") {
+      m_out << std::format("\nSelect student number (1-{}, or 0 to cancel): ",
+                           roster.size());
+      std::string studentChoice;
+      if (!std::getline(m_in, studentChoice) || studentChoice == "0") {
+        continue;
+      }
+
+      const auto studentIdx = parseSelectionIndex(studentChoice, roster.size());
+      if (!studentIdx) {
+        m_out << "Invalid student selection.\n";
+        continue;
+      }
+
+      auto& student = roster[*studentIdx];
+      const auto& tests = student.getTests();
+      if (tests.empty()) {
+        m_out << student.getName() << " has no recorded tests to update.\n";
+        continue;
+      }
+
+      m_out << "\nTests for " << student.getName() << ":\n";
+      for (std::size_t i = 0; i < tests.size(); ++i) {
+        std::println(m_out, "  {}. {} [{}] ({}) - Current Grade: {:.1f}", i + 1,
+                     tests[i].getTestName(), tests[i].getTestID(),
+                     tests[i].getDate().toStringWithDay(), tests[i].getGrade());
+      }
+      m_out << std::format("Select test number (1-{}, or 0 to cancel): ",
+                           tests.size());
+
+      std::string testChoice;
+      if (!std::getline(m_in, testChoice) || testChoice == "0") {
+        continue;
+      }
+
+      const auto testIdx = parseSelectionIndex(testChoice, tests.size());
+      if (!testIdx) {
+        m_out << "Invalid test selection.\n";
+        continue;
+      }
+
+      // Copy metadata before mutating student's test vector
+      const std::string testID = tests[*testIdx].getTestID();
+      const std::string testName = tests[*testIdx].getTestName();
+      const DT::Date testDate = tests[*testIdx].getDate();
+      const float currentGrade = tests[*testIdx].getGrade();
+
+      m_out << std::format("Enter new grade for '{}' (current {:.1f}, 0-100): ",
+                           testName, currentGrade);
+
+      std::string gradeInput;
+      if (!std::getline(m_in, gradeInput) || gradeInput.empty()) {
+        m_out << "Update cancelled.\n";
+        continue;
+      }
+
+      float newGrade{0.0f};
+      try {
+        std::size_t processed{0};
+        newGrade = std::stof(gradeInput, &processed);
+        if (processed != gradeInput.size() || newGrade < 0.0f ||
+            newGrade > 100.0f) {
+          m_out << "Invalid grade: must be between 0 and 100.\n";
+          continue;
+        }
+      } catch (const std::exception&) {
+        m_out << "Invalid grade format.\n";
+        continue;
+      }
+
+      if (m_client.updateStudentGrade(m_teacher.getTeacherID(),
+                                      student.getStudentID(), testID,
+                                      newGrade)) {
+        if (!testID.empty()) {
+          student.removeTestByID(testID);
+        } else {
+          student.removeTest(testName, testDate);
+        }
+        student.addTest(testID, testName, newGrade, testDate);
+
+        clearScreen(m_out);
+        std::println(m_out, "Updated {}'s grade on '{}' to {:.1f}.",
+                     student.getName(), testName, newGrade);
+      } else {
+        m_out << "[Error] Failed to update grade on server.\n";
+      }
+    } else {
+      m_out << "Invalid choice.\n";
+    }
+  }
+}
+
 void AA::Cli::TeacherCli::handlePrintGradebook() {
-  const auto roster = promptAndFetchRoster();
+  auto roster = promptAndFetchRoster();
   if (!roster) {
     return;
   }
-  displayGradebook(m_out, m_in, *roster);
+  displayGradebook(*roster);
 }
 
 void AA::Cli::TeacherCli::handleLogout() {
@@ -1462,7 +1600,7 @@ void AA::Cli::TeacherCli::run() {
       handleInsertMultipleStudentsIntoOpenTest();
       pauseForEnter();
     } else if (line == "10") {
-      if (!ensureLoggedIn()) {
+      if (!loggedIn()) {
         m_out << "\nNo teacher is currently logged in.\n";
         pauseForEnter();
         continue;
@@ -1471,11 +1609,11 @@ void AA::Cli::TeacherCli::run() {
       handleLogout();
       pauseForEnter();
     } else if (line == "11") {
-      m_client.disconnect();
       break;
     } else {
       m_out << "Unknown option.\n";
       pauseForEnter();
     }
   }
+  m_client.disconnect();
 }
