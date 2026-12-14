@@ -186,15 +186,16 @@ class StudentHandler final : public Handler {
     const std::string studentId =
         requireField<std::string>(payload, "student_id");
 
-    std::vector<std::tuple<std::string, unsigned int>> schedule;
+    std::vector<std::tuple<std::string, unsigned int, std::string>> schedule;
     if (!repo.loadStudentSchedule(studentId, schedule)) {
       return error("load_schedule", "Failed to load student schedule");
     }
 
     nlohmann::json entries = nlohmann::json::array();
-    for (const auto& [teacherId, classPeriod] : schedule) {
-      entries.push_back(
-          {{"teacher_id", teacherId}, {"class_period", classPeriod}});
+    for (const auto& [teacherId, classPeriod, subject] : schedule) {
+      entries.push_back({{"teacher_id", teacherId},
+                         {"class_period", classPeriod},
+                         {"subject", subject}});
     }
 
     nlohmann::json result = nlohmann::json::object();
@@ -265,7 +266,6 @@ class StudentHandler final : public Handler {
     result["student_id"] = studentId;
     result["open_test_id"] = openTestId;
     result["status"] = status;
-    result["score"] = score;
     result["grade"] = grade;
     return ok("return_test", std::move(result));
   }

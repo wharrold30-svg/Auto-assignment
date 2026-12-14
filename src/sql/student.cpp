@@ -4,19 +4,21 @@
 
 #include "GradeRecord.h"
 #include "Log.h"
+#include "Teacher.h"
 
 bool AA::Data::student::loadStudentSchedule(
     const std::string& studentId,
-    std::vector<std::tuple<std::string, unsigned int>>& out_schedule) {
+    std::vector<std::tuple<std::string, unsigned int, std::string>>&
+        out_schedule) {
   if (!m_conn.connected()) return false;
 
   out_schedule.clear();
   try {
-    // student_schedule view contains: id, student_id, teacher_id, class_period
     mysqlpp::Query query = m_conn.query();
-    query << "SELECT teacher_id, class_period FROM student_schedule WHERE "
-             "student_id = "
-          << mysqlpp::quote << studentId << " ORDER BY class_period ASC";
+    query << "SELECT teacher_id, class_period, subject "
+          << "FROM student_schedule "
+          << "WHERE student_id = " << mysqlpp::quote << studentId
+          << " ORDER BY class_period ASC";
 
     mysqlpp::StoreQueryResult res = query.store();
     if (!res) {
@@ -25,12 +27,14 @@ bool AA::Data::student::loadStudentSchedule(
 
     for (size_t i = 0; i < res.num_rows(); ++i) {
       std::string teacherId = res[i]["teacher_id"].c_str();
-      unsigned int period = res[i]["class_period"];
-      out_schedule.emplace_back(teacherId, period);
+      unsigned int classPeriod = res[i]["class_period"];
+      std::string subject = res[i]["subject"].c_str();
+
+      out_schedule.emplace_back(std::move(teacherId), classPeriod,
+                                std::move(subject));
     }
 
     return true;
-
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Error loading student schedule: ") +
                      e.what());
@@ -40,42 +44,69 @@ bool AA::Data::student::loadStudentSchedule(
 
 bool AA::Data::student::loadOpenTestsForStudent(
     const std::string& studentId, std::vector<AA::OpenTest>& out_tests) {
-  if (!m_conn.connected()) return false;
+  if (!m_conn.connected()) {
+    return false;
+  }
 
-  out_tests.clear();
   try {
     mysqlpp::Query query = m_conn.query();
-    // Join the student's log table with the open_tests table
     query << "SELECT ot.id, ot.test_id, ot.teacher_id, ot.creation_date, "
-             "ot.due_date, ot.duration "
+             "ot.due_date, ot.duration, sotl.status, t.subject, "
+             "t.name AS test_name, tr.l_name, tr.f_name "
           << "FROM student_open_test_log sotl "
           << "JOIN open_tests ot ON sotl.open_test_id = ot.id "
+          << "JOIN tests t ON ot.test_id = t.test_id "
+          << "JOIN teachers tr ON ot.teacher_id = tr.teacher_id "
           << "WHERE sotl.student_id = " << mysqlpp::quote << studentId
-          << " ORDER BY ot.due_date ASC";
+          << " ORDER BY t.subject ASC, ot.due_date ASC";
 
     mysqlpp::StoreQueryResult res = query.store();
     if (!res) {
       return false;
     }
 
+    out_tests.clear();
+    out_tests.reserve(res.num_rows());
+
     for (size_t i = 0; i < res.num_rows(); ++i) {
-      int id = res[i]["id"];
-      std::string testID = res[i]["test_id"].c_str();
-      std::string tID = res[i]["teacher_id"].c_str();
+      const mysqlpp::Row& row = res[i];
 
-      DT::Date creationDate(res[i]["creation_date"].c_str());
-      DT::Date dueDate(res[i]["due_date"].c_str());
+      int id = static_cast<int>(row["id"]);
+      std::string testID =
+          row["test_id"].is_null() ? "" : row["test_id"].c_str();
+      std::string tID =
+          row["teacher_id"].is_null() ? "" : row["teacher_id"].c_str();
 
-      unsigned int duration = res[i]["duration"];
+      AA::Teacher teacher;
+      if (!row["f_name"].is_null()) {
+        teacher.setFName(row["f_name"].c_str());
+      }
+      if (!row["l_name"].is_null()) {
+        teacher.setLName(row["l_name"].c_str());
+      }
 
-      std::string status = res[i]["status"].c_str();
+      DT::Date creationDate = row["creation_date"].is_null()
+                                  ? DT::Date()
+                                  : DT::Date(row["creation_date"].c_str());
+      DT::Date dueDate = row["due_date"].is_null()
+                             ? DT::Date()
+                             : DT::Date(row["due_date"].c_str());
 
-      out_tests.emplace_back(id, testID, tID, creationDate, dueDate, duration,
-                             status);
+      unsigned int duration = row["duration"].is_null()
+                                  ? 0U
+                                  : static_cast<unsigned int>(row["duration"]);
+      std::string status = row["status"].is_null() ? "" : row["status"].c_str();
+      std::string subject =
+          row["subject"].is_null() ? "" : row["subject"].c_str();
+      std::string testName =
+          row["test_name"].is_null() ? "" : row["test_name"].c_str();
+
+      out_tests.emplace_back(id, testID, teacher.formatDisplayName(),
+                             creationDate, dueDate, duration, status, subject,
+                             testName);
     }
 
     return true;
-
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Error loading open tests for student: ") +
                      e.what());

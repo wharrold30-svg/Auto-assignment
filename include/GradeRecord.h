@@ -11,7 +11,6 @@ class GradeRecord {
  private:
   std::string m_studentID;
   std::string m_testID;
-  ;
   int m_openTestID;
   std::string m_testName;
   std::string m_subject;
@@ -82,6 +81,9 @@ class GradeRecord {
 
   // Spaceship operator: Compares records based on due date
   std::strong_ordering operator<=>(const GradeRecord& other) const {
+    if (const auto ret = m_subject <=> other.m_subject; ret != 0) {
+      return ret;
+    }
     return m_dueDate <=> other.m_dueDate;
   }
 

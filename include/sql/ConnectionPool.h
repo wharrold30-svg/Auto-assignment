@@ -280,13 +280,14 @@ class ConnectionPool final : public mysqlpp::ConnectionPool {
         )
         )SQL",
 
-         // 7. Teacher roster (Teacher -> Students + Period)
+         // 7. Teacher roster (Teacher -> Students + Period + Subject)
          R"SQL(
         CREATE TABLE IF NOT EXISTS teacher_roster (
             id INT AUTO_INCREMENT PRIMARY KEY,
             teacher_id VARCHAR(64) NOT NULL,
             student_id VARCHAR(64) NOT NULL,
             class_period INT UNSIGNED NOT NULL,
+            subject VARCHAR(64) NOT NULL DEFAULT '',
             UNIQUE KEY unique_enrollment (teacher_id, student_id, class_period),
             FOREIGN KEY (teacher_id) REFERENCES teachers(teacher_id)
                 ON UPDATE CASCADE
@@ -297,10 +298,10 @@ class ConnectionPool final : public mysqlpp::ConnectionPool {
         )
         )SQL",
 
-         // 8. Student schedule view (Student -> Teachers + Period)
+         // 8. Student schedule view (Student -> Teachers + Period + Subject)
          R"SQL(
         CREATE OR REPLACE VIEW student_schedule AS
-        SELECT id, student_id, teacher_id, class_period
+        SELECT id, student_id, teacher_id, class_period, subject
         FROM teacher_roster
         )SQL",
 
@@ -330,7 +331,7 @@ class ConnectionPool final : public mysqlpp::ConnectionPool {
             open_test_id INT NOT NULL,
             status VARCHAR(32) NOT NULL DEFAULT 'Pending',
             submission_date VARCHAR(32) NULL,
-            score DOUBLE DEFAULT 0.0,
+            grade FLOAT DEFAULT 0.0,
             class_period INT UNSIGNED NOT NULL,
             UNIQUE KEY unique_student_open_test (student_id, open_test_id),
             FOREIGN KEY (student_id) REFERENCES students(student_id)

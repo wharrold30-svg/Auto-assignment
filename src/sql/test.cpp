@@ -9,7 +9,6 @@
 #include "OpenTest.h"
 
 namespace {
-
 AA::Test mapJoinedRowToTest(const mysqlpp::Row& row) {
   AA::Gradebook gradebook;
   if (!row["school_gradebook"].is_null()) {
@@ -24,7 +23,6 @@ AA::Test mapJoinedRowToTest(const mysqlpp::Row& row) {
 
   AA::School school(row["school_name"].c_str(), row["school_address"].c_str(),
                     gradebook);
-
   AA::Teacher teacher(row["teacher_id"].c_str(), row["l_name"].c_str(),
                       row["f_name"].c_str(), row["email_addr"].c_str(), school);
 
@@ -47,10 +45,8 @@ bool insertTestQuestions(mysqlpp::Connection& conn, const std::string& testId,
   for (const auto& qa : questions) {
     auto row = qa.toSSQLS();
     row.test_id = testId;
-
     mysqlpp::Query query = conn.query();
     query.insert(row);
-
     if (!query.execute()) {
       AA::SaveErrorLog(std::string("Failed inserting test question: ") +
                        query.error());
@@ -59,21 +55,20 @@ bool insertTestQuestions(mysqlpp::Connection& conn, const std::string& testId,
   }
   return true;
 }
-
 }  // namespace
-
 bool AA::Data::test::saveOpenTest(AA::OpenTest& openTest) {
-  if (!m_conn.connected()) return false;
-
+  if (!m_conn.connected() || openTest.getTestID().empty()) return false;
   try {
     mysqlpp::Query query = m_conn.query();
     query << "INSERT INTO open_tests (test_id, teacher_id, creation_date, "
              "due_date, duration) "
-          << "VALUES (" << mysqlpp::quote << openTest.getTestID() << ", "
-          << mysqlpp::quote << openTest.getTeacherID() << ", " << mysqlpp::quote
+          << "SELECT t.test_id, t.teacher_id, " << mysqlpp::quote
           << openTest.getCreationDate().toStringSql() << ", " << mysqlpp::quote
           << openTest.getDueDate().toStringSql() << ", "
-          << openTest.getDuration() << ")";
+          << openTest.getDuration() << " "
+          << "FROM tests t "
+          << "WHERE t.test_id = " << mysqlpp::quote << openTest.getTestID()
+          << " LIMIT 1";
 
     const mysqlpp::SimpleResult res = query.execute();
     if (!res) {
@@ -81,10 +76,13 @@ bool AA::Data::test::saveOpenTest(AA::OpenTest& openTest) {
                        query.error());
       return false;
     }
+    if (res.rows() == 0) {
+      AA::SaveErrorLog("Failed to save open test: test_id not found");
+      return false;
+    }
 
     openTest.setID(static_cast<int>(res.insert_id()));
     return true;
-
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Exception saving open test: ") + e.what());
     return false;
@@ -95,37 +93,40 @@ bool AA::Data::test::loadOpenTestsByDateRange(
     const DT::Date& startDate, const DT::Date& endDate,
     std::vector<AA::OpenTest>& out_tests) const {
   if (!m_conn.connected()) return false;
-
   out_tests.clear();
   try {
     mysqlpp::Query query = m_conn.query();
-
-    query
-        << "SELECT id, test_id, teacher_id, creation_date, due_date, duration "
-        << "FROM open_tests "
-        << "WHERE due_date BETWEEN " << mysqlpp::quote
-        << startDate.toStringSql() << " AND " << mysqlpp::quote
-        << endDate.toStringSql() << " ORDER BY due_date ASC";
+    query << "SELECT ot.id, ot.test_id, ot.creation_date, "
+             "ot.due_date, ot.duration, "
+          << "t.subject, t.name AS test_name, "
+          << "CONCAT(th.f_name, ' ', th.l_name) AS teacher_name "
+          << "FROM open_tests ot "
+          << "JOIN tests t ON ot.test_id = t.test_id "
+          << "JOIN teachers th ON ot.teacher_id = th.teacher_id "
+          << "WHERE ot.due_date BETWEEN " << mysqlpp::quote
+          << startDate.toStringSql() << " AND " << mysqlpp::quote
+          << endDate.toStringSql() << " "
+          << "ORDER BY ot.due_date ASC";
 
     mysqlpp::StoreQueryResult res = query.store();
     if (!res) {
       return false;
     }
 
+    out_tests.reserve(res.num_rows());
     for (size_t i = 0; i < res.num_rows(); ++i) {
       AA::OpenTest record;
       record.setID(res[i]["id"]);
       record.setTestID(res[i]["test_id"].c_str());
-      record.setTeacherID(res[i]["teacher_id"].c_str());
       record.setCreationDate(DT::Date(res[i]["creation_date"].c_str()));
       record.setDueDate(DT::Date(res[i]["due_date"].c_str()));
       record.setDuration(res[i]["duration"]);
-
+      record.setSubject(res[i]["subject"].c_str());
+      record.setTestName(res[i]["test_name"].c_str());
+      record.setTeacherName(res[i]["teacher_name"].c_str());
       out_tests.push_back(std::move(record));
     }
-
     return true;
-
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Error loading open tests by date range: ") +
                      e.what());
@@ -140,7 +141,6 @@ bool AA::Data::test::loadTestsPaginated(std::vector<AA::Test>& out_tests,
                                         const std::string& subject,
                                         const std::string& excludeTeacherId) {
   if (!m_conn.connected()) return false;
-
   out_tests.clear();
   if (out_totalCount) *out_totalCount = 0;
   if (out_totalPages) *out_totalPages = 0;
@@ -192,11 +192,9 @@ bool AA::Data::test::loadTestsPaginated(std::vector<AA::Test>& out_tests,
         << "JOIN teachers th ON t.teacher_id = th.teacher_id "
         << "JOIN schools s ON th.school_name = s.name "
         << "LEFT JOIN gradebooks g ON s.gradebook = g.name";
-
     appendFilters(query);
-
-    query << " ORDER BY t.creation_date DESC, t.test_id DESC "
-          << "LIMIT " << pageSize << " OFFSET " << offset;
+    query << " ORDER BY t.creation_date DESC, t.test_id DESC"
+          << " LIMIT " << pageSize << " OFFSET " << offset;
 
     mysqlpp::StoreQueryResult res = query.store();
     if (!res) {
@@ -206,30 +204,25 @@ bool AA::Data::test::loadTestsPaginated(std::vector<AA::Test>& out_tests,
     out_tests.reserve(res.num_rows());
     for (size_t i = 0; i < res.num_rows(); ++i) {
       AA::Test loaded = mapJoinedRowToTest(res[i]);
-
       AA::TestVec questions;
       if (!loadTestQuestions(loaded.getTestID(), questions)) {
         return false;
       }
       loaded.setTest(std::move(questions));
-
       out_tests.push_back(std::move(loaded));
     }
-
     return true;
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Error loading paginated tests: ") + e.what());
     return false;
   }
 }
-
 bool AA::Data::test::saveTestWithQuestions(const AA::Test& test) {
   if (!m_conn.connected() || test.getTestID().empty()) {
     return false;
   }
 
   mysqlpp::Transaction trans(m_conn);
-
   try {
     mysqlpp::Query testQuery = m_conn.query();
     testQuery.insert(test.toSSQLS());
@@ -255,7 +248,6 @@ bool AA::Data::test::saveTestWithQuestions(const AA::Test& test) {
 bool AA::Data::test::loadTestQuestions(const std::string& testId,
                                        TestVec& out_questions) const {
   out_questions.clear();
-
   if (!m_conn.connected() || testId.empty()) {
     return false;
   }
@@ -263,8 +255,8 @@ bool AA::Data::test::loadTestQuestions(const std::string& testId,
   try {
     mysqlpp::Query query = m_conn.query();
     query << "SELECT id, test_id, question, answer FROM test_questions "
-          << "WHERE test_id = " << mysqlpp::quote << testId
-          << " ORDER BY id ASC";
+          << "WHERE test_id = " << mysqlpp::quote << testId << " "
+          << "ORDER BY id ASC";
 
     std::vector<SSQLS::test_questions> rows;
     query.storein(rows);
@@ -273,7 +265,6 @@ bool AA::Data::test::loadTestQuestions(const std::string& testId,
     for (const auto& row : rows) {
       out_questions.push_back(AA::QandA::fromSSQLS(row));
     }
-
     return true;
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Exception loading test questions: ") +
@@ -291,13 +282,11 @@ bool AA::Data::test::removeTestQuestions(const std::string& testId) {
     mysqlpp::Query query = m_conn.query();
     query << "DELETE FROM test_questions WHERE test_id = " << mysqlpp::quote
           << testId;
-
     if (!query.execute()) {
       AA::SaveErrorLog(std::string("Failed removing test questions: ") +
                        query.error());
       return false;
     }
-
     return true;
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Exception removing test questions: ") +
@@ -309,33 +298,36 @@ bool AA::Data::test::removeTestQuestions(const std::string& testId) {
 bool AA::Data::test::loadTestWithQuestions(const std::string& testId,
                                            AA::Test& out_test) const {
   out_test.clear();
-
   if (!m_conn.connected() || testId.empty()) {
     return false;
   }
 
   try {
     mysqlpp::Query query = m_conn.query();
-    query << "SELECT t.*, "
-          << "th.l_name, th.f_name, th.email_addr, "
-          << "s.name AS school_name, s.address AS school_address, "
-          << "s.gradebook AS school_gradebook, "
-          << "g.url AS gradebook_url, g.post_temp_script AS "
-             "gradebook_post_temp "
-          << "FROM tests t "
-          << "JOIN teachers th ON t.teacher_id = th.teacher_id "
-          << "JOIN schools s ON th.school_name = s.name "
-          << "LEFT JOIN gradebooks g ON s.gradebook = g.name "
-          << "WHERE t.test_id = " << mysqlpp::quote << testId << " LIMIT 1";
+    query
+        << "SELECT t.*, "
+        << "th.l_name, th.f_name, th.email_addr, "
+        << "s.name AS school_name, s.address AS school_address, "
+        << "s.gradebook AS school_gradebook, "
+        << "g.url AS gradebook_url, g.post_temp_script AS gradebook_post_temp "
+        << "FROM tests t "
+        << "JOIN teachers th ON t.teacher_id = th.teacher_id "
+        << "JOIN schools s ON th.school_name = s.name "
+        << "LEFT JOIN gradebooks g ON s.gradebook = g.name "
+        << "WHERE t.test_id = " << mysqlpp::quote << testId << " "
+        << "LIMIT 1";
+
     mysqlpp::StoreQueryResult res = query.store();
     if (!res || res.num_rows() == 0) {
       return false;
     }
+
     AA::Test loaded = mapJoinedRowToTest(res[0]);
     AA::TestVec questions;
     if (!loadTestQuestions(testId, questions)) {
       return false;
     }
+
     loaded.setTest(std::move(questions));
     out_test = std::move(loaded);
     return true;
@@ -345,11 +337,13 @@ bool AA::Data::test::loadTestWithQuestions(const std::string& testId,
     return false;
   }
 }
+
 bool AA::Data::test::saveTestQuestions(const std::string& testId,
                                        const TestVec& questions) {
   if (!m_conn.connected() || testId.empty()) {
     return false;
   }
+
   mysqlpp::Transaction trans(m_conn);
   try {
     mysqlpp::Query delQuery = m_conn.query();
@@ -361,9 +355,11 @@ bool AA::Data::test::saveTestQuestions(const std::string& testId,
           delQuery.error());
       return false;
     }
+
     if (!insertTestQuestions(m_conn, testId, questions)) {
       return false;
     }
+
     trans.commit();
     return true;
   } catch (const mysqlpp::Exception& e) {

@@ -20,11 +20,38 @@ class FakeStudent {
  private:
   Store& m_store;
 
+  void hydrateOpenTest(std::string_view teacherId, AA::OpenTest& ot) const {
+    if (ot.getTeacherName().empty() && !teacherId.empty()) {
+      const auto tIt = m_store.teachers.find(std::string(teacherId));
+      if (tIt != m_store.teachers.end()) {
+        ot.setTeacherName(tIt->second.getFName() + " " +
+                          tIt->second.getLName());
+      }
+    }
+    if (ot.getSubject().empty() || ot.getTestName().empty()) {
+      const auto testIt = m_store.tests.find(ot.getTestID());
+      if (testIt != m_store.tests.end()) {
+        if (ot.getSubject().empty()) {
+          ot.setSubject(testIt->second.getSubject());
+        }
+        if (ot.getTestName().empty()) {
+          ot.setTestName(testIt->second.getTestName());
+        }
+        if (ot.getTeacherName().empty() &&
+            !testIt->second.getTeacher().getFName().empty()) {
+          ot.setTeacherName(testIt->second.getTeacher().getFName() + " " +
+                            testIt->second.getTeacher().getLName());
+        }
+      }
+    }
+  }
+
   bool findOpenTestById(int openTestId, AA::OpenTest& out_openTest) const {
     for (const auto& [teacherId, openTests] : m_store.openTestsByTeacher) {
       for (const auto& ot : openTests) {
         if (ot.getID() == openTestId) {
           out_openTest = ot;
+          hydrateOpenTest(teacherId, out_openTest);
           return true;
         }
       }
@@ -64,7 +91,12 @@ class FakeStudent {
     out_openTests.clear();
     const auto it = m_store.openTestsByStudent.find(std::string(studentId));
     if (it != m_store.openTestsByStudent.end()) {
-      out_openTests = it->second;
+      out_openTests.reserve(it->second.size());
+      for (const auto& ot : it->second) {
+        AA::OpenTest hydrated = ot;
+        hydrateOpenTest("", hydrated);
+        out_openTests.push_back(std::move(hydrated));
+      }
     }
     return true;
   }
@@ -92,6 +124,12 @@ class FakeStudent {
     DT::Date dueDate;
     if (hasOpenTest) {
       dueDate = matchedOpenTest.getDueDate();
+      if (testName.empty()) {
+        testName = matchedOpenTest.getTestName();
+      }
+      if (subject.empty()) {
+        subject = matchedOpenTest.getSubject();
+      }
       if (testName.empty() || subject.empty()) {
         const auto tIt = m_store.tests.find(resolvedTestId);
         if (tIt != m_store.tests.end()) {

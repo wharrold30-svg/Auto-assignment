@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <compare>
 #include <iostream>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,7 +39,7 @@ class Student {
     std::partial_ordering operator<=>(const test& rhs) const {
       // First compare by test name
       if (!m_testID.empty()) {
-        if (auto cmp = m_testName <=> rhs.m_testID; cmp != 0) {
+        if (auto cmp = m_testID <=> rhs.m_testID; cmp != 0) {
           return cmp;
         }
       }

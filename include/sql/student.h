@@ -27,7 +27,8 @@ class student : public DataBase<student, AA::Student> {
 
   bool loadStudentSchedule(
       const std::string& studentId,
-      std::vector<std::tuple<std::string, unsigned int>>& out_schedule);
+      std::vector<std::tuple<std::string, unsigned int, std::string>>&
+          out_schedule);
 
   bool loadOpenTestsForStudent(const std::string& studentId,
                                std::vector<AA::OpenTest>& out_tests);

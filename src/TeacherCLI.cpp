@@ -31,6 +31,14 @@
 #include "nlohmann/json.hpp"
 
 namespace {
+std::string_view trim(std::string_view sv) noexcept {
+  const auto first = sv.find_first_not_of(" \t\r\n");
+  if (first == std::string_view::npos) {
+    return {};
+  }
+  const auto last = sv.find_last_not_of(" \t\r\n");
+  return sv.substr(first, last - first + 1);
+}
 
 nlohmann::json makeErrorJson(std::string_view action,
                              std::string_view message) {
@@ -130,13 +138,10 @@ void printSelectedOpenTest(std::ostream& out, const AA::OpenTest& test) {
 std::optional<std::size_t> parseSelectionIndex(std::string_view input,
                                                std::size_t maxItems) noexcept {
   // Trim leading/trailing whitespace
-  const auto first = input.find_first_not_of(" \t\r\n");
-  if (first == std::string_view::npos) {
+  input = trim(input);
+  if (input.empty()) {
     return std::nullopt;
   }
-  const auto last = input.find_last_not_of(" \t\r\n");
-  input = input.substr(first, last - first + 1);
-
   std::size_t idx{0};
   const auto [ptr, ec] =
       std::from_chars(input.data(), input.data() + input.size(), idx);
@@ -154,12 +159,10 @@ std::optional<std::size_t> parseSelectionIndex(std::string_view input,
 std::optional<std::vector<std::size_t>> parseMultiSelectionIndices(
     std::string_view input, std::size_t maxItems) {
   // Trim leading/trailing whitespace
-  const auto first = input.find_first_not_of(" \t\r\n");
-  if (first == std::string_view::npos) {
+  input = trim(input);
+  if (input.empty()) {
     return std::nullopt;
   }
-  const auto last = input.find_last_not_of(" \t\r\n");
-  input = input.substr(first, last - first + 1);
 
   if (input == "all" || input == "ALL") {
     std::vector<std::size_t> allIndices(maxItems);
@@ -233,9 +236,10 @@ std::optional<std::string_view> promptForSubject(std::ostream& out,
   out << "Choice: ";
 
   std::string input;
-  if (!std::getline(in >> std::ws, input)) {
+  if (!std::getline(in, input)) {
     return std::nullopt;
   }
+  input = trim(input);
 
   if (allowAll && input == "0") {
     return std::string_view{""};  // Empty string means no subject filter
@@ -468,12 +472,17 @@ AA::Cli::TeacherCli::handleLoginPrompt() {
   std::string teacherID;
   std::string password;
 
-  m_out << "Teacher ID: ";
-  std::getline(m_in >> std::ws, teacherID);
-  m_out << "Password: ";
-  std::getline(m_in, password);
+  m_out << "Teacher ID: " << std::flush;
+  if (!std::getline(m_in, teacherID)) {
+    return std::unexpected(makeErrorJson("Log in", "Input stream closed"));
+  }
 
-  return authenticateTeacher(teacherID, password);
+  m_out << "Password: " << std::flush;
+  if (!std::getline(m_in, password)) {
+    return std::unexpected(makeErrorJson("Log in", "Input stream closed"));
+  }
+
+  return authenticateTeacher(trim(teacherID), password);
 }
 
 std::optional<std::vector<AA::Student>>
@@ -913,7 +922,7 @@ void AA::Cli::TeacherCli::openExistingTestForClass(const AA::Test& sourceTest) {
   // Construct AA::OpenTest so to_json matches extractOpenTest() on the server
   AA::OpenTest newOpenTest;
   newOpenTest.setTestID(sourceTest.getTestID());
-  newOpenTest.setTeacherID(m_teacher.getTeacherID());
+  newOpenTest.setTeacherName(m_teacher.formatDisplayName());
   try {
     newOpenTest.setDueDate(DT::Date{dueDateStr});
   } catch (const DT::DateError& err) {
@@ -1339,18 +1348,15 @@ void AA::Cli::TeacherCli::displayGradebook(std::vector<AA::Student>& roster) {
       return;
     }
 
-    const auto first = actionChoice.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) {
+    actionChoice = trim(actionChoice);
+    if (actionChoice.empty()) {
       m_out << "Invalid choice.\n";
       continue;
     }
-    const auto last = actionChoice.find_last_not_of(" \t\r\n");
-    const std::string_view trimmed =
-        std::string_view{actionChoice}.substr(first, last - first + 1);
 
-    if (trimmed == "0") {
+    if (actionChoice == "0") {
       return;
-    } else if (trimmed == "1") {
+    } else if (actionChoice == "1") {
       m_out << "\nSelect test for detailed report (0 to cancel):\n";
       for (std::size_t i = 0; i < testColumns.size(); ++i) {
         std::println(m_out, "  {}. {}", i + 1, testColumns[i]);
@@ -1369,7 +1375,7 @@ void AA::Cli::TeacherCli::displayGradebook(std::vector<AA::Student>& roster) {
       } else {
         m_out << "Invalid test selection.\n";
       }
-    } else if (trimmed == "2") {
+    } else if (actionChoice == "2") {
       m_out << std::format("\nSelect student number (1-{}, or 0 to cancel): ",
                            roster.size());
       std::string studentChoice;

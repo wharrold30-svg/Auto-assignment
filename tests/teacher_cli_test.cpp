@@ -56,7 +56,6 @@ class SectionReporter {
 #define TEST_SECTION(description) \
   SCOPED_TRACE(description);      \
   SectionReporter _section_reporter_##__LINE__(description)
-
 // ============================================================================
 // 2. Lightweight In-Process Loopback Server for RealConnection / ServerClient
 // ============================================================================
@@ -209,13 +208,13 @@ class LoopbackServer {
   mutable std::mutex m_requestsMutex;
   std::vector<nlohmann::json> m_requests;
 };
-
 // ============================================================================
 // 3. Test Fixture & Sample Data Builders
 // ============================================================================
 class TeacherCliTest : public ::testing::Test {
  protected:
   static constexpr const char* kTeacherId = "T-1001";
+  static constexpr const char* kTeacherName = "Jane Smith";
   static constexpr const char* kPassword = "SecretPassword123!";
   static constexpr const char* kSalt = "random_salt_xyz";
 
@@ -273,14 +272,19 @@ class TeacherCliTest : public ::testing::Test {
     return t;
   }
 
-  static AA::OpenTest makeSampleOpenTest(int openId = 42,
-                                         const std::string& testId = "TST-1") {
+  static AA::OpenTest makeSampleOpenTest(
+      int openId = 42, const std::string& testId = "TST-1",
+      const std::string& testName = "Algebra Midterm",
+      const std::string& subject = "Mathematics") {
     AA::OpenTest ot;
     ot.setID(openId);
     ot.setTestID(testId);
-    ot.setTeacherID(kTeacherId);
+    ot.setTeacherName(kTeacherName);
     ot.setDueDate(DT::Date{"2026-12-20 23:59:59"});
     ot.setDuration(45);
+    ot.setStatus("Open");
+    ot.setSubject(subject);
+    ot.setTestName(testName);
     return ot;
   }
 
@@ -635,7 +639,6 @@ TEST_F(TeacherCliTest, CreateTestAndOpenImmediately) {
   EXPECT_NE(output.find("opened for your class!"), std::string::npos) << output;
   ASSERT_TRUE(m_lastCreatedTest.contains("test"));
 }
-
 TEST_F(TeacherCliTest,
        VerifiesWireProtocolRequestsForLoginRosterAndGradeUpdate) {
   TEST_SECTION("Wire Protocol: Verifies JSON data, action, and payload fields");
@@ -741,7 +744,7 @@ TEST_F(TeacherCliTest, VerifiesWireProtocolPayloadsForCreateOpenAndDeleteTest) {
   ASSERT_TRUE(openTestIt->contains("payload"));
   const auto& openPayload = (*openTestIt)["payload"];
   ASSERT_TRUE(openPayload.contains("open_test"));
-  EXPECT_EQ(openPayload["open_test"].value("teacherID", ""), kTeacherId);
+  EXPECT_EQ(openPayload["open_test"].value("teacherName", ""), "J. Smith");
   EXPECT_EQ(openPayload["open_test"].value("duration", 0), 30);
 
   const auto deleteIt = findByAction("delete");
@@ -863,15 +866,12 @@ TEST_F(TeacherCliTest, HandlesServerErrorResponsesGracefully) {
 TEST_F(TeacherCliTest, HandlesMalformedAndTruncatedJsonResponsesGracefully) {
   TEST_SECTION(
       "Error Handling: Survives malformed and truncated JSON without crashing");
-
   int rosterCalls = 0;
-
   LoopbackServer server(
       [](const nlohmann::json& req) -> nlohmann::json {
         const std::string data = req.value("data", "");
         const std::string action = req.value("action", "");
         const auto& payload = req.value("payload", nlohmann::json::object());
-
         if (data == "teacher" && action == "get_credentials") {
           if (payload.value("teacher_id", "") != kTeacherId) {
             return makeErr(action, "Teacher ID not found");
@@ -882,22 +882,18 @@ TEST_F(TeacherCliTest, HandlesMalformedAndTruncatedJsonResponsesGracefully) {
                                  {"salt", kSalt},
                                  {"password", hashed}});
         }
-
         if (data == "teacher" && action == "get") {
           return makeOk(action, {{"teacher", makeSampleTeacher()}});
         }
-
         return makeErr(action, "Fallback");
       },
       [&rosterCalls](const nlohmann::json& req) -> std::string {
         const std::string data = req.value("data", "");
         const std::string action = req.value("action", "");
-
         if (data == "teacher" &&
             (action == "get_credentials" || action == "get")) {
           return {};
         }
-
         if (action == "get_roster" || action == "get_roster_for_period") {
           ++rosterCalls;
           if (rosterCalls == 1) {
@@ -905,20 +901,15 @@ TEST_F(TeacherCliTest, HandlesMalformedAndTruncatedJsonResponsesGracefully) {
           }
           return "not-valid-json{{{";
         }
-
         return R"({"status":"ok","action":)";
       });
-
   const std::string script = loginPrefix() +
                              "2\n0\n\n"  // Roster -> malformed JSON
                              "2\n1\n\n"  // Roster -> invalid/garbage JSON
                              "11\n";     // Clean exit
-
   const std::string output = runCliSession(server, script);
-
   ASSERT_NE(output.find("Log in successful"), std::string::npos) << output;
   EXPECT_GE(rosterCalls, 2);
   EXPECT_FALSE(server.receivedRequests().empty());
 }
-
 }  // namespace

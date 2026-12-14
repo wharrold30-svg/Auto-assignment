@@ -1,6 +1,9 @@
 #ifndef TEACHER_H
 #define TEACHER_H
+#include <algorithm>
 #include <compare>
+#include <format>
+#include <span>
 #include <string>
 #include <string_view>
 

@@ -1,3 +1,4 @@
+// tests/data_fakes_test.cpp
 #include <gtest/gtest.h>
 
 #include <string>
@@ -202,17 +203,22 @@ TEST_F(FakesSuiteTest, AssignsAndReturnsStudentTestSeparatelyFromGradeRecord) {
   AA::OpenTest ot;
   ot.setID(42);
   ot.setTestID("TEST_01");
-  ot.setTeacherID("T100");
+  ot.setTeacherName("Grace Hopper");
   ot.setCreationDate(DT::Date("2026-11-18 09:00:00"));
   ot.setDueDate(DT::Date("2026-11-25 23:59:00"));
   ot.setDuration(60);
   ot.setStatus("Open");
+  ot.setSubject("Computer Science");
+  ot.setTestName("Logic Quiz");
   store.openTestsByTeacher["T100"].push_back(ot);
 
   std::vector<AA::OpenTest> teacherOpenTests;
   ASSERT_TRUE(teacherFake.loadOpenTestsForTeacher("T100", teacherOpenTests));
   ASSERT_EQ(teacherOpenTests.size(), 1U);
   EXPECT_EQ(teacherOpenTests[0].getID(), 42);
+  EXPECT_EQ(teacherOpenTests[0].getTeacherName(), "Grace Hopper");
+  EXPECT_EQ(teacherOpenTests[0].getSubject(), "Computer Science");
+  EXPECT_EQ(teacherOpenTests[0].getTestName(), "Logic Quiz");
 
   ASSERT_TRUE(
       teacherFake.assignOpenTestToMultipleStudents({"S100", "S101"}, 42));
@@ -221,6 +227,8 @@ TEST_F(FakesSuiteTest, AssignsAndReturnsStudentTestSeparatelyFromGradeRecord) {
   ASSERT_TRUE(studentFake.loadOpenTestsForStudent("S100", s100OpenTests));
   ASSERT_EQ(s100OpenTests.size(), 1U);
   EXPECT_EQ(s100OpenTests[0].getID(), 42);
+  EXPECT_EQ(s100OpenTests[0].getTeacherName(), "Grace Hopper");
+  EXPECT_EQ(s100OpenTests[0].getTestName(), "Logic Quiz");
 
   AA::Test submittedTest = quiz;
   submittedTest.setTestID("TEST_01");
