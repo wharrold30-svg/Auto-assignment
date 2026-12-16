@@ -1,10 +1,12 @@
 #ifndef AA_SCHOOL_HANDLER_H
 #define AA_SCHOOL_HANDLER_H
 
+#include <charconv>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -77,57 +79,33 @@ class SchoolHandler final : public Handler {
     return payload.get<AA::School>();
   }
 
-  static std::string resolveIdColumn(const nlohmann::json& payload) {
-    if (payload.contains("id_column") && !payload["id_column"].is_null()) {
-      const std::string col = requireField<std::string>(payload, "id_column");
-      if (col != "name") {
-        throw std::invalid_argument("Unsupported id_column: " + col);
-      }
-      return col;
+  static int parseSchoolIdValue(const nlohmann::json& val) {
+    if (val.is_number_integer()) {
+      return val.get<int>();
     }
-    return "name";
+    if (val.is_string()) {
+      const std::string s = val.get<std::string>();
+      int id = 0;
+      const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), id);
+      if (ec == std::errc{} && ptr == s.data() + s.size()) {
+        return id;
+      }
+    }
+    throw std::invalid_argument("Invalid school_id");
   }
 
-  static std::string resolveIdValue(const nlohmann::json& payload,
-                                    const std::string& idColumn,
-                                    bool allowRenameKeys = false) {
-    if (allowRenameKeys) {
-      for (const char* key : {"old_name", "target_name"}) {
-        if (payload.contains(key) && !payload[key].is_null()) {
-          return requireField<std::string>(payload, key);
-        }
-      }
-    }
-
-    if (payload.contains(idColumn) && !payload[idColumn].is_null()) {
-      return requireField<std::string>(payload, idColumn);
+  static int resolveSchoolId(const nlohmann::json& payload,
+                             const char* key = "school_id") {
+    if (payload.contains(key) && !payload[key].is_null()) {
+      return parseSchoolIdValue(payload[key]);
     }
     if (payload.contains("school") && payload["school"].is_object()) {
       const auto& nested = payload.at("school");
-      if (nested.contains(idColumn) && !nested[idColumn].is_null()) {
-        return requireField<std::string>(nested, idColumn);
+      if (nested.contains(key) && !nested[key].is_null()) {
+        return parseSchoolIdValue(nested[key]);
       }
     }
-    return requireField<std::string>(payload, "name");
-  }
-
-  static std::string resolveSchoolName(const nlohmann::json& payload) {
-    if (payload.contains("school_name") && !payload["school_name"].is_null()) {
-      return requireField<std::string>(payload, "school_name");
-    }
-    if (payload.contains("name") && !payload["name"].is_null()) {
-      return requireField<std::string>(payload, "name");
-    }
-    if (payload.contains("school") && payload["school"].is_object()) {
-      const auto& nested = payload.at("school");
-      if (nested.contains("school_name") && !nested["school_name"].is_null()) {
-        return requireField<std::string>(nested, "school_name");
-      }
-      if (nested.contains("name") && !nested["name"].is_null()) {
-        return requireField<std::string>(nested, "name");
-      }
-    }
-    throw std::invalid_argument("Missing required field: school_name or name");
+    throw std::invalid_argument(std::string{"Missing required field: "} + key);
   }
 
   // --- Base DataBase CRUD ---
@@ -146,11 +124,10 @@ class SchoolHandler final : public Handler {
 
   nlohmann::json handleRead(AA::Data::school& repo,
                             const nlohmann::json& payload) const {
-    const std::string idColumn = resolveIdColumn(payload);
-    const std::string idValue = resolveIdValue(payload, idColumn);
+    const int schoolId = resolveSchoolId(payload);
 
     AA::School schoolObj{};
-    if (!repo.read(idColumn, idValue, schoolObj)) {
+    if (!repo.read("school_id", schoolId, schoolObj)) {
       return error("read", "School not found");
     }
 
@@ -161,17 +138,15 @@ class SchoolHandler final : public Handler {
 
   nlohmann::json handleUpdate(AA::Data::school& repo,
                               const nlohmann::json& payload) const {
-    const std::string idColumn = resolveIdColumn(payload);
-    const std::string idValue =
-        resolveIdValue(payload, idColumn, /*allowRenameKeys=*/true);
+    const int schoolId = resolveSchoolId(payload);
 
     AA::School existing{};
-    if (!repo.read(idColumn, idValue, existing)) {
+    if (!repo.read("school_id", schoolId, existing)) {
       return error("update", "School not found");
     }
 
     const AA::School updated = extractSchool(payload);
-    if (!repo.update(updated, idColumn, idValue)) {
+    if (!repo.update(updated, "school_id", schoolId)) {
       return error("update", "Failed to update school record");
     }
 
@@ -182,48 +157,47 @@ class SchoolHandler final : public Handler {
 
   nlohmann::json handleDelete(AA::Data::school& repo,
                               const nlohmann::json& payload) const {
-    const std::string idColumn = resolveIdColumn(payload);
-    const std::string idValue = resolveIdValue(payload, idColumn);
+    const int schoolId = resolveSchoolId(payload);
 
     AA::School existing{};
-    if (!repo.read(idColumn, idValue, existing)) {
+    if (!repo.read("school_id", schoolId, existing)) {
       return error("delete", "School not found");
     }
 
-    if (!repo.remove(idColumn, idValue)) {
+    if (!repo.remove("school_id", schoolId)) {
       return error("delete", "Failed to delete school record");
     }
-    return ok("delete", {{"deleted", true}, {idColumn, idValue}});
+    return ok("delete", {{"deleted", true}, {"school_id", schoolId}});
   }
 
   // --- School Member Queries ---
 
   nlohmann::json handleLoadTeachers(AA::Data::school& repo,
                                     const nlohmann::json& payload) const {
-    const std::string schoolName = resolveSchoolName(payload);
+    const int schoolId = resolveSchoolId(payload);
 
     std::vector<AA::Teacher> teachers;
-    if (!repo.loadTeachersForSchool(schoolName, teachers)) {
+    if (!repo.loadTeachersForSchool(schoolId, teachers)) {
       return error("load_teachers", "Failed to load teachers for school");
     }
 
     nlohmann::json result = nlohmann::json::object();
-    result["school_name"] = schoolName;
+    result["school_id"] = schoolId;
     result["teachers"] = teachers;
     return ok("load_teachers", std::move(result));
   }
 
   nlohmann::json handleLoadStudents(AA::Data::school& repo,
                                     const nlohmann::json& payload) const {
-    const std::string schoolName = resolveSchoolName(payload);
+    const int schoolId = resolveSchoolId(payload);
 
     std::vector<AA::Student> students;
-    if (!repo.loadStudentsForSchool(schoolName, students)) {
+    if (!repo.loadStudentsForSchool(schoolId, students)) {
       return error("load_students", "Failed to load students for school");
     }
 
     nlohmann::json result = nlohmann::json::object();
-    result["school_name"] = schoolName;
+    result["school_id"] = schoolId;
     result["students"] = students;
     return ok("load_students", std::move(result));
   }
@@ -234,47 +208,45 @@ class SchoolHandler final : public Handler {
                                        const nlohmann::json& payload) const {
     const std::string studentId =
         requireField<std::string>(payload, "student_id");
-    const std::string newSchoolName =
-        requireField<std::string>(payload, "new_school_name");
+    const int newSchoolId = resolveSchoolId(payload, "new_school_id");
 
-    if (!repo.transferStudentSchool(studentId, newSchoolName)) {
+    if (!repo.transferStudentSchool(studentId, newSchoolId)) {
       return error("transfer_student",
                    "Failed to transfer student to new school");
     }
 
     return ok("transfer_student",
-              {{"student_id", studentId}, {"new_school_name", newSchoolName}});
+              {{"student_id", studentId}, {"new_school_id", newSchoolId}});
   }
 
   nlohmann::json handleRemoveStudent(AA::Data::school& repo,
                                      const nlohmann::json& payload) const {
     const std::string studentId =
         requireField<std::string>(payload, "student_id");
-    const std::string schoolName = resolveSchoolName(payload);
+    const int schoolId = resolveSchoolId(payload);
 
-    if (!repo.removeStudentFromSchoolCompletely(studentId, schoolName)) {
+    if (!repo.removeStudentFromSchoolCompletely(studentId, schoolId)) {
       return error("remove_student",
                    "Failed to remove student from school completely");
     }
 
     return ok("remove_student",
-              {{"student_id", studentId}, {"school_name", schoolName}});
+              {{"student_id", studentId}, {"school_id", schoolId}});
   }
 
   nlohmann::json handleTransferTeacher(AA::Data::school& repo,
                                        const nlohmann::json& payload) const {
     const std::string teacherId =
         requireField<std::string>(payload, "teacher_id");
-    const std::string newSchoolName =
-        requireField<std::string>(payload, "new_school_name");
+    const int newSchoolId = resolveSchoolId(payload, "new_school_id");
 
-    if (!repo.transferTeacherSchool(teacherId, newSchoolName)) {
+    if (!repo.transferTeacherSchool(teacherId, newSchoolId)) {
       return error("transfer_teacher",
                    "Failed to transfer teacher to new school");
     }
 
     return ok("transfer_teacher",
-              {{"teacher_id", teacherId}, {"new_school_name", newSchoolName}});
+              {{"teacher_id", teacherId}, {"new_school_id", newSchoolId}});
   }
 
   nlohmann::json handleRemoveTeacher(AA::Data::school& repo,
@@ -292,4 +264,4 @@ class SchoolHandler final : public Handler {
 
 }  // namespace AA::Server::Request
 
-#endif  // AA_SERVER_REQUEST_SCHOOL_HANDLER_H
+#endif  // AA_SCHOOL_HANDLER_H

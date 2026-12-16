@@ -13,9 +13,9 @@
 
 namespace AA {
 namespace Data {
-class school : public DataBase<school, AA::School> {
+class school : public DataBase<school, AA::School, int> {
  public:
-  school(mysqlpp::Connection& conn) : DataBase<school, AA::School>{conn} {}
+  school(mysqlpp::Connection& conn) : DataBase<school, AA::School, int>{conn} {}
   school(const school&) = delete;
   school& operator=(const school&) = delete;
   school(const school&&) = delete;
@@ -24,24 +24,19 @@ class school : public DataBase<school, AA::School> {
 
   virtual std::string getTableName() const override { return "schools"; }
 
-  bool read(const std::string& idColumn, const std::string& idValue,
-            AA::School& out_model) const;
-
-  bool transferStudentSchool(const std::string& studentId,
-                             const std::string& newSchoolName);
+  bool transferStudentSchool(const std::string& studentId, int newSchoolId);
 
   bool removeStudentFromSchoolCompletely(const std::string& studentId,
-                                         const std::string& schoolName);
+                                         int schoolId);
 
-  bool transferTeacherSchool(const std::string& teacherId,
-                             const std::string& newSchoolName);
+  bool transferTeacherSchool(const std::string& teacherId, int newSchoolId);
 
   bool removeTeacherFromSchool(const std::string& teacherId);
 
-  bool loadTeachersForSchool(const std::string& schoolName,
+  bool loadTeachersForSchool(int schoolId,
                              std::vector<AA::Teacher>& out_teachers) const;
 
-  bool loadStudentsForSchool(const std::string& schoolName,
+  bool loadStudentsForSchool(int schoolId,
                              std::vector<AA::Student>& out_students) const;
 
 };  // school

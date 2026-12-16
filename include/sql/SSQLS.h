@@ -16,9 +16,10 @@
 namespace SSQLS {
 
 // 1. Schools table (maps to AA::School)
-sql_create_3(schools, 1, 3, mysqlpp::sql_varchar,
-             name,                           // AA::School::m_name (Primary Key)
-             mysqlpp::sql_varchar, address,  // AA::School::m_address
+sql_create_4(schools, 1, 4, mysqlpp::sql_int,
+             school_id,  // AA::School::m_schoolID (Primary Key)
+             mysqlpp::sql_varchar, name,      // AA::School::m_name
+             mysqlpp::sql_varchar, address,   // AA::School::m_address
              mysqlpp::sql_varchar, gradebook  // AA::School::m_gradebook
              )
 

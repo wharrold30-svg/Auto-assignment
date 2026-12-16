@@ -5,38 +5,49 @@
 #include "School.h"
 
 bool AA::Data::school::transferStudentSchool(const std::string& studentId,
-                                             const std::string& newSchoolName) {
-  if (!m_conn.connected()) {
+                                             int newSchoolId) {
+  if (!m_conn.connected() || studentId.empty() || newSchoolId <= 0) {
     AA::SaveErrorLog(
-        "Database connection is inactive while trying to transfer student.");
+        "Database connection is inactive or invalid arguments while trying to "
+        "transfer student.");
     return false;
   }
 
-  try {
-    // Use a transaction so all steps succeed or roll back together
-    // Note: MySQL++ transaction handling can vary, but standard query execution
-    // works well.
+  mysqlpp::Transaction trans(m_conn);
 
+  try {
     // Step 1: Remove the student from all previous teacher rosters
     // (since classes are tied to the old school's teachers)
     mysqlpp::Query rosterQuery = m_conn.query();
     rosterQuery << "DELETE FROM teacher_roster WHERE student_id = "
                 << mysqlpp::quote << studentId;
-    rosterQuery.execute();
+    if (!rosterQuery.execute()) {
+      AA::SaveErrorLog(std::string("Failed removing student roster rows: ") +
+                       rosterQuery.error());
+      return false;
+    }
 
     // Step 2: Clear old open test logs tied to the old school/teachers
     mysqlpp::Query testLogQuery = m_conn.query();
     testLogQuery << "DELETE FROM student_open_test_log WHERE student_id = "
                  << mysqlpp::quote << studentId;
-    testLogQuery.execute();
+    if (!testLogQuery.execute()) {
+      AA::SaveErrorLog(std::string("Failed clearing student open test logs: ") +
+                       testLogQuery.error());
+      return false;
+    }
 
-    // Step 3: Update the student's school_name to the new school
+    // Step 3: Update the student's school_id to the new school
     mysqlpp::Query updateQuery = m_conn.query();
-    updateQuery << "UPDATE students SET school_name = " << mysqlpp::quote
-                << newSchoolName << " WHERE student_id = " << mysqlpp::quote
-                << studentId;
-    updateQuery.execute();
+    updateQuery << "UPDATE students SET school_id = " << newSchoolId
+                << " WHERE student_id = " << mysqlpp::quote << studentId;
+    if (!updateQuery.execute()) {
+      AA::SaveErrorLog(std::string("Failed updating student school_id: ") +
+                       updateQuery.error());
+      return false;
+    }
 
+    trans.commit();
     return true;
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Exception during student school transfer: ") +
@@ -46,11 +57,11 @@ bool AA::Data::school::transferStudentSchool(const std::string& studentId,
 }
 
 bool AA::Data::school::removeStudentFromSchoolCompletely(
-    const std::string& studentId, const std::string& schoolName) {
-  if (!m_conn.connected()) {
+    const std::string& studentId, int schoolId) {
+  if (!m_conn.connected() || studentId.empty() || schoolId <= 0) {
     AA::SaveErrorLog(
-        "Database connection is inactive while trying to remove student from "
-        "school.");
+        "Database connection is inactive or invalid arguments while trying to "
+        "remove student from school.");
     return false;
   }
 
@@ -62,9 +73,13 @@ bool AA::Data::school::removeStudentFromSchoolCompletely(
     mysqlpp::Query query = m_conn.query();
     query << "DELETE FROM students "
           << "WHERE student_id = " << mysqlpp::quote << studentId
-          << " AND school_name = " << mysqlpp::quote << schoolName;
+          << " AND school_id = " << schoolId;
 
-    query.execute();
+    if (!query.execute()) {
+      AA::SaveErrorLog(std::string("Failed removing student from school: ") +
+                       query.error());
+      return false;
+    }
     return true;
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("Exception removing student from school: ") +
@@ -74,8 +89,8 @@ bool AA::Data::school::removeStudentFromSchoolCompletely(
 }
 
 bool AA::Data::school::transferTeacherSchool(const std::string& teacherId,
-                                             const std::string& newSchoolName) {
-  if (!m_conn.connected() || teacherId.empty() || newSchoolName.empty()) {
+                                             int newSchoolId) {
+  if (!m_conn.connected() || teacherId.empty() || newSchoolId <= 0) {
     return false;
   }
 
@@ -83,9 +98,8 @@ bool AA::Data::school::transferTeacherSchool(const std::string& teacherId,
 
   try {
     mysqlpp::Query query = m_conn.query();
-    query << "UPDATE teachers SET school_name = " << mysqlpp::quote
-          << newSchoolName << " WHERE teacher_id = " << mysqlpp::quote
-          << teacherId;
+    query << "UPDATE teachers SET school_id = " << newSchoolId
+          << " WHERE teacher_id = " << mysqlpp::quote << teacherId;
 
     if (!query.execute()) {
       AA::SaveErrorLog(std::string("Failed transferring teacher school: ") +
@@ -121,12 +135,12 @@ bool AA::Data::school::removeTeacherFromSchool(const std::string& teacherId) {
       return false;
     }
 
-    // 2. Detach from school (set school_name = NULL) OR delete the teacher row:
-    // If school_name is NOT NULL in your schema, delete the teacher record
+    // 2. Detach from school (set school_id = NULL) OR delete the teacher row:
+    // If school_id is NOT NULL in your schema, delete the teacher record
     // instead:
     //   DELETE FROM teachers WHERE teacher_id = ...
     mysqlpp::Query teacherQuery = m_conn.query();
-    teacherQuery << "UPDATE teachers SET school_name = NULL "
+    teacherQuery << "UPDATE teachers SET school_id = NULL "
                  << "WHERE teacher_id = " << mysqlpp::quote << teacherId;
     if (!teacherQuery.execute()) {
       AA::SaveErrorLog(std::string("Failed removing teacher from school: ") +
@@ -144,25 +158,24 @@ bool AA::Data::school::removeTeacherFromSchool(const std::string& teacherId) {
 }
 
 bool AA::Data::school::loadTeachersForSchool(
-    const std::string& schoolName,
-    std::vector<AA::Teacher>& out_teachers) const {
+    int schoolId, std::vector<AA::Teacher>& out_teachers) const {
   out_teachers.clear();
 
-  if (!m_conn.connected() || schoolName.empty()) {
+  if (!m_conn.connected() || schoolId <= 0) {
     return false;
   }
 
   try {
     mysqlpp::Query query = m_conn.query();
     query << "SELECT th.teacher_id, th.l_name, th.f_name, th.email_addr, "
-             "th.salt, th.password, th.school_name, "
-             "s.name AS school_name_col, s.address AS school_address, "
-             "s.gradebook AS school_gradebook, "
+             "th.salt, th.password, th.school_id, "
+             "s.school_id AS school_id_col, s.name AS school_name_col, "
+             "s.address AS school_address, s.gradebook AS school_gradebook, "
              "g.url AS gb_url, g.post_temp_script AS gb_post_temp "
           << "FROM teachers th "
-          << "JOIN schools s ON th.school_name = s.name "
+          << "JOIN schools s ON th.school_id = s.school_id "
           << "LEFT JOIN gradebooks g ON s.gradebook = g.name "
-          << "WHERE th.school_name = " << mysqlpp::quote << schoolName
+          << "WHERE th.school_id = " << schoolId
           << " ORDER BY th.l_name ASC, th.f_name ASC";
 
     mysqlpp::StoreQueryResult res = query.store();
@@ -183,8 +196,19 @@ bool AA::Data::school::loadTeachersForSchool(
         gb.setPostTemp(res[i]["gb_post_temp"].c_str());
       }
 
-      AA::School school(res[i]["school_name_col"].c_str(),
-                        res[i]["school_address"].c_str(), gb);
+      const int sid = res[i]["school_id_col"].is_null()
+                          ? 0
+                          : static_cast<int>(res[i]["school_id_col"]);
+      const std::string sname =
+          res[i]["school_name_col"].is_null()
+              ? std::string{}
+              : std::string(res[i]["school_name_col"].c_str());
+      const std::string saddr =
+          res[i]["school_address"].is_null()
+              ? std::string{}
+              : std::string(res[i]["school_address"].c_str());
+
+      AA::School school(sid, sname, saddr, gb);
       out_teachers.push_back(AA::Teacher::fromSSQLS(res[i], school));
     }
 
@@ -196,20 +220,19 @@ bool AA::Data::school::loadTeachersForSchool(
 }
 
 bool AA::Data::school::loadStudentsForSchool(
-    const std::string& schoolName,
-    std::vector<AA::Student>& out_students) const {
+    int schoolId, std::vector<AA::Student>& out_students) const {
   out_students.clear();
 
-  if (!m_conn.connected() || schoolName.empty()) {
+  if (!m_conn.connected() || schoolId <= 0) {
     return false;
   }
 
   try {
     mysqlpp::Query query = m_conn.query();
     query << "SELECT student_id, email_addr, l_name, f_name, class_period, "
-             "school_name, tests_json "
+             "school_id, tests_json "
           << "FROM students "
-          << "WHERE school_name = " << mysqlpp::quote << schoolName
+          << "WHERE school_id = " << schoolId
           << " ORDER BY l_name ASC, f_name ASC";
 
     mysqlpp::StoreQueryResult res = query.store();
@@ -225,46 +248,6 @@ bool AA::Data::school::loadStudentsForSchool(
     return true;
   } catch (const mysqlpp::Exception& e) {
     AA::SaveErrorLog(std::string("loadStudentsForSchool failed: ") + e.what());
-    return false;
-  }
-}
-
-bool AA::Data::school::read(const std::string& idColumn,
-                            const std::string& idValue,
-                            AA::School& out_model) const {
-  if (!m_conn.connected() || idColumn.empty() || idValue.empty()) {
-    return false;
-  }
-
-  try {
-    mysqlpp::Query query = m_conn.query();
-    query << "SELECT s.*, "
-          << "g.url AS gb_url, g.post_temp_script AS gb_post_temp "
-          << "FROM schools s "
-          << "LEFT JOIN gradebooks g ON s.gradebook = g.name "
-          << "WHERE s." << idColumn << " = " << mysqlpp::quote << idValue
-          << " LIMIT 1";
-
-    mysqlpp::StoreQueryResult res = query.store();
-    if (!res || res.num_rows() == 0) {
-      return false;
-    }
-
-    AA::Gradebook gb;
-    if (!res[0]["gradebook"].is_null()) {
-      gb.setName(res[0]["gradebook"].c_str());
-    }
-    if (!res[0]["gb_url"].is_null()) {
-      gb.setURL(res[0]["gb_url"].c_str());
-    }
-    if (!res[0]["gb_post_temp"].is_null()) {
-      gb.setPostTemp(res[0]["gb_post_temp"].c_str());
-    }
-
-    out_model = AA::School::fromSSQLS(res[0], gb);
-    return true;
-  } catch (const mysqlpp::Exception& e) {
-    AA::SaveErrorLog(std::string("AA::Data::school::read failed: ") + e.what());
     return false;
   }
 }

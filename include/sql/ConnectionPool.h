@@ -189,18 +189,19 @@ class ConnectionPool final : public mysqlpp::ConnectionPool {
     }
 
     // 3. All 11 schema statements in exact foreign-key dependency order
-    static constexpr std::array<std::string_view, 11> kSchemaStatements = {
-        {// 1. Schools
-         R"SQL(
+    static constexpr std::array<std::string_view, 11> kSchemaStatements = {{
+        // 1. Schools
+        R"SQL(
         CREATE TABLE IF NOT EXISTS schools (
-            name VARCHAR(150) PRIMARY KEY,
+            school_id INT AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(150) NOT NULL,
             address VARCHAR(255) NOT NULL,
             gradebook VARCHAR(100)
         )
         )SQL",
 
-         // 2. Teachers
-         R"SQL(
+        // 2. Teachers
+        R"SQL(
         CREATE TABLE IF NOT EXISTS teachers (
             teacher_id VARCHAR(64) PRIMARY KEY,
             l_name VARCHAR(100) NOT NULL,
@@ -208,149 +209,29 @@ class ConnectionPool final : public mysqlpp::ConnectionPool {
             email_addr VARCHAR(255) NOT NULL UNIQUE,
             salt VARCHAR(128) NOT NULL,
             password TEXT NOT NULL,
-            school_name VARCHAR(150) NOT NULL,
-            FOREIGN KEY (school_name) REFERENCES schools(name)
+            school_id INT NOT NULL,
+            FOREIGN KEY (school_id) REFERENCES schools(school_id)
                 ON UPDATE CASCADE
                 ON DELETE RESTRICT
         )
         )SQL",
 
-         // 3. Students
-         R"SQL(
+        // 3. Students
+        R"SQL(
         CREATE TABLE IF NOT EXISTS students (
             student_id VARCHAR(64) PRIMARY KEY,
             email_addr VARCHAR(255) NOT NULL UNIQUE,
             l_name VARCHAR(100) NOT NULL,
             f_name VARCHAR(100) NOT NULL,
             class_period INT UNSIGNED NOT NULL DEFAULT 0,
-            school_name VARCHAR(150) NOT NULL,
+            school_id INT NOT NULL,
             tests_json TEXT,
-            FOREIGN KEY (school_name) REFERENCES schools(name)
+            FOREIGN KEY (school_id) REFERENCES schools(school_id)
                 ON UPDATE CASCADE
                 ON DELETE RESTRICT
         )
         )SQL",
-
-         // 4. Tests
-         R"SQL(
-        CREATE TABLE IF NOT EXISTS tests (
-            test_id VARCHAR(32) PRIMARY KEY,
-            name VARCHAR(255) NOT NULL,
-            teacher_id VARCHAR(64) NOT NULL,
-            creation_date VARCHAR(32) NOT NULL,
-            subject VARCHAR(100),
-            description TEXT,
-            level INT UNSIGNED NOT NULL DEFAULT 0,
-            FOREIGN KEY (teacher_id) REFERENCES teachers(teacher_id)
-                ON UPDATE CASCADE
-                ON DELETE RESTRICT
-        )
-        )SQL",
-
-         // 5. Test questions
-         R"SQL(
-        CREATE TABLE IF NOT EXISTS test_questions (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            test_id VARCHAR(32) NOT NULL,
-            question TEXT NOT NULL,
-            answer TEXT NOT NULL,
-            FOREIGN KEY (test_id) REFERENCES tests(test_id)
-                ON UPDATE CASCADE
-                ON DELETE CASCADE
-        )
-        )SQL",
-
-         // 6. Student test results
-         R"SQL(
-        CREATE TABLE IF NOT EXISTS student_tests (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            test_id VARCHAR(32) NOT NULL,
-            student_id VARCHAR(64) NOT NULL,
-            return_test TEXT,
-            wrong_answers TEXT,
-            grade FLOAT NOT NULL DEFAULT 0.0,
-            rcv_date VARCHAR(32),
-            UNIQUE KEY unique_student_test (test_id, student_id),
-            FOREIGN KEY (test_id) REFERENCES tests(test_id)
-                ON UPDATE CASCADE
-                ON DELETE CASCADE,
-            FOREIGN KEY (student_id) REFERENCES students(student_id)
-                ON UPDATE CASCADE
-                ON DELETE CASCADE
-        )
-        )SQL",
-
-         // 7. Teacher roster (Teacher -> Students + Period + Subject)
-         R"SQL(
-        CREATE TABLE IF NOT EXISTS teacher_roster (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            teacher_id VARCHAR(64) NOT NULL,
-            student_id VARCHAR(64) NOT NULL,
-            class_period INT UNSIGNED NOT NULL,
-            subject VARCHAR(64) NOT NULL DEFAULT '',
-            UNIQUE KEY unique_enrollment (teacher_id, student_id, class_period),
-            FOREIGN KEY (teacher_id) REFERENCES teachers(teacher_id)
-                ON UPDATE CASCADE
-                ON DELETE CASCADE,
-            FOREIGN KEY (student_id) REFERENCES students(student_id)
-                ON UPDATE CASCADE
-                ON DELETE CASCADE
-        )
-        )SQL",
-
-         // 8. Student schedule view (Student -> Teachers + Period + Subject)
-         R"SQL(
-        CREATE OR REPLACE VIEW student_schedule AS
-        SELECT id, student_id, teacher_id, class_period, subject
-        FROM teacher_roster
-        )SQL",
-
-         // 9. Open tests
-         R"SQL(
-        CREATE TABLE IF NOT EXISTS open_tests (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            test_id VARCHAR(32) NOT NULL,
-            teacher_id VARCHAR(64) NOT NULL,
-            creation_date VARCHAR(32) NOT NULL,
-            due_date VARCHAR(32) NOT NULL,
-            duration INT UNSIGNED NOT NULL DEFAULT 0,
-            FOREIGN KEY (test_id) REFERENCES tests(test_id)
-                ON UPDATE CASCADE
-                ON DELETE CASCADE,
-            FOREIGN KEY (teacher_id) REFERENCES teachers(teacher_id)
-                ON UPDATE CASCADE
-                ON DELETE CASCADE
-        )
-        )SQL",
-
-         // 10. Student open test log
-         R"SQL(
-        CREATE TABLE IF NOT EXISTS student_open_test_log (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            student_id VARCHAR(64) NOT NULL,
-            open_test_id INT NOT NULL,
-            status VARCHAR(32) NOT NULL DEFAULT 'Pending',
-            submission_date VARCHAR(32) NULL,
-            grade FLOAT DEFAULT 0.0,
-            class_period INT UNSIGNED NOT NULL,
-            UNIQUE KEY unique_student_open_test (student_id, open_test_id),
-            FOREIGN KEY (student_id) REFERENCES students(student_id)
-                ON UPDATE CASCADE
-                ON DELETE CASCADE,
-            FOREIGN KEY (open_test_id) REFERENCES open_tests(id)
-                ON UPDATE CASCADE
-                ON DELETE CASCADE
-        )
-        )SQL",
-
-         // 11. Gradebooks
-         R"SQL(
-        CREATE TABLE IF NOT EXISTS gradebooks (
-            name VARCHAR(100) PRIMARY KEY,
-            url VARCHAR(512) NOT NULL,
-            post_temp_script TEXT NOT NULL
-        )
-        )SQL"}};
+    }};
 
     // 4. Execute each statement sequentially
     for (const auto& sql : kSchemaStatements) {
